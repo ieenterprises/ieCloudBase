@@ -4586,25 +4586,64 @@ async function inspectBlueprintFile() {
       return;
     }
 
-    const svcCards = (res.services || []).map((s) => `
+    const svcTypeLabel = (t) => {
+      if (t === 'pserv') return 'Private Service';
+      if (t === 'worker') return 'Background Worker';
+      if (t === 'postgres') return 'PostgreSQL';
+      if (t === 'static') return 'Static Site';
+      return 'Public Web Service';
+    };
+
+    const svcCards = (res.services || []).map((s) => {
+      const diskBadge = s.disk
+        ? `<span class="paas-runtime-pill" style="background:#eff6ff; color:#1d4ed8; border-color:#bfdbfe;">+ ${s.disk.sizeGB} GB disk (${s.disk.mountPath})</span>`
+        : '';
+      const refs = [
+        ...(s.fromServiceRefs || []).map((r) => `${r.key} → ${r.name}`),
+        ...(s.fromDatabaseRefs || []).map((r) => `${r.key} → ${r.name}`),
+      ];
+      const refsLine = refs.length
+        ? `<div style="font-size:11.5px; color:#0f766e; margin-top:4px;">Wires internally via ${refs.map((x) => `<code>${x}</code>`).join(', ')}</div>`
+        : '';
+      return `
       <div class="bp-service-preview">
         <div>
-          <div style="font-size:13.5px; font-weight:700; color:var(--text-primary);">${s.name || 'service'}</div>
+          <div style="font-size:13.5px; font-weight:700; color:var(--text-primary);">${s.name || 'service'} <span style="font-weight:500; font-size:12px; color:var(--text-secondary);">(${svcTypeLabel(s.type)})</span></div>
           <div style="font-size:12px; color:var(--text-secondary);">${s.image || s.type || 'Blueprint service'}${s.port ? ` · Port ${s.port}` : ''}</div>
+          ${refsLine}
         </div>
-        <span class="paas-runtime-pill">${s.runtime || s.type}</span>
+        <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+          ${diskBadge}
+          <span class="paas-runtime-pill">${s.runtime || s.type}</span>
+        </div>
+      </div>`;
+    }).join('');
+
+    const reqSecrets = (res.requiredEnvVars || []);
+    const secretInputsHtml = reqSecrets.length ? `
+      <div style="margin:12px 0; padding:12px; background:#f8fafc; border:1px solid var(--border); border-radius:8px;">
+        <div style="font-size:12.5px; font-weight:700; color:var(--text-primary); margin-bottom:8px;">Secret Environment Variables (<code>sync: false</code>)</div>
+        <div style="display:flex; flex-direction:column; gap:8px;">
+          ${reqSecrets.map((rv) => `
+            <div style="display:flex; align-items:center; gap:8px;">
+              <code style="min-width:190px; font-size:12px;">${rv.key}</code>
+              <input type="password" class="input bp-secret-input" data-key="${rv.key}" placeholder="Optional value for ${rv.service} (leave blank to keep existing)" style="flex:1; font-size:12.5px;" />
+            </div>
+          `).join('')}
+        </div>
       </div>
-    `).join('');
+    ` : '';
 
     bpReviewArea.innerHTML = `
-      <div class="paas-health-pill ok" style="margin:0 0 12px;">✓ Found ${res.path} (${res.format})</div>
+      <div class="paas-health-pill ok" style="margin:0 0 12px;">✓ Found ${res.path} (${res.format}) · ${(res.services || []).length} service(s)</div>
       ${svcCards || '<p style="font-size:13px; color:var(--text-secondary); margin-bottom:12px;">Blueprint file loaded and ready to deploy.</p>'}
+      ${secretInputsHtml}
       <details style="margin:12px 0 16px;">
         <summary style="cursor:pointer; font-size:12.5px; font-weight:600; color:var(--text-secondary);">Preview ${res.path}</summary>
         <pre style="margin-top:8px; background:#0c0f17; color:#cbd5e1; padding:12px; border-radius:8px; font-size:12px; font-family:var(--mono); max-height:240px; overflow:auto;">${res.yaml.replace(/</g, '&lt;')}</pre>
       </details>
       <div style="display:flex; gap:8px;">
-        <button class="btn btn-primary" id="bp-deploy-btn">Apply & Deploy Blueprint</button>
+        <button class="btn btn-primary" id="bp-deploy-btn">Deploy Blueprint</button>
         <button class="btn btn-secondary" id="bp-rescan-btn">Re-check File</button>
       </div>
     `;
@@ -4613,10 +4652,14 @@ async function inspectBlueprintFile() {
       const btn = $('#bp-deploy-btn');
       const name = bpNameInput.value.trim();
       if (!name) return setStatus('Enter a Blueprint Name', 'error');
+      const envOverrides = {};
+      bpReviewArea.querySelectorAll('.bp-secret-input').forEach((inp) => {
+        if (inp.value !== '') envOverrides[inp.dataset.key] = inp.value;
+      });
       btn.disabled = true;
-      btn.textContent = 'Deploying Blueprint...';
+      btn.textContent = 'Deploying & Wiring Services...';
       try {
-        await resellerFetch('/paas/blueprints/deploy', {
+        const deployRes = await resellerFetch('/paas/blueprints/deploy', {
           method: 'POST',
           body: JSON.stringify({
             name,
@@ -4626,15 +4669,43 @@ async function inspectBlueprintFile() {
             format: res.format,
             yaml: res.yaml,
             projectId: selectedProjectId || '',
+            envOverrides,
           }),
         });
         setStatus(`Blueprint deployed: ${name}`, 'connected');
-        showPaasSubview('overview');
-        await loadHostedApps();
+        const created = deployRes?.blueprint?.resources || [];
+        const rowsHtml = created.map((r) => {
+          const role = svcTypeLabel(r.type || r.kind);
+          const diskTxt = r.disk ? ` + ${r.disk.sizeGB} GB disk (${r.disk.mountPath})` : '';
+          const endpointTxt = r.url && r.url.startsWith('https://')
+            ? `<a href="${r.url}" target="_blank" style="color:var(--accent); font-family:var(--mono); font-size:12px;">${r.url}</a>`
+            : `<code style="font-size:12px;">${r.url || `${r.host || r.name}:${r.port || ''}`}</code>`;
+          return `
+            <div class="bp-service-preview" style="margin-bottom:8px;">
+              <div>
+                <div style="font-size:13.5px; font-weight:700; color:var(--text-primary);">${r.name} <span style="font-weight:500; font-size:12px; color:var(--text-secondary);">(${role}${diskTxt})</span></div>
+                <div style="margin-top:2px;">${endpointTxt}</div>
+              </div>
+              <span class="paas-health-pill ok" style="margin:0;">Deploying (First Boot)</span>
+            </div>
+          `;
+        }).join('');
+        bpReviewArea.innerHTML = `
+          <div class="paas-health-pill ok" style="margin:0 0 12px;">✓ Blueprint "${name}" created &amp; wired ${created.length} service(s)</div>
+          <p style="font-size:12.5px; color:var(--text-secondary); margin:0 0 12px;">First boot is in progress — private services &amp; persistent disks are provisioned and wired automatically.</p>
+          ${rowsHtml}
+          <div style="display:flex; gap:8px; margin-top:14px;">
+            <button class="btn btn-primary" id="bp-view-overview-btn">View Services in App Hosting</button>
+          </div>
+        `;
+        $('#bp-view-overview-btn')?.addEventListener('click', async () => {
+          showPaasSubview('overview');
+          await loadHostedApps();
+        });
       } catch (err) {
         setStatus(`Blueprint deploy failed: ${err.message}`, 'error');
         btn.disabled = false;
-        btn.textContent = 'Apply & Deploy Blueprint';
+        btn.textContent = 'Deploy Blueprint';
       }
     });
   } catch (e) {

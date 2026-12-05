@@ -256,6 +256,13 @@ function parseBlueprintSummary(yamlText, filePath) {
       runtime: svc.runtime || (svc.image ? 'image' : svc.dockerfilePath ? 'docker' : 'node'),
       image: svc.image || svc.dockerfilePath || svc.buildCommand || '',
       port: svc.port || '10000',
+      disk: svc.disk || null,
+      fromServiceRefs: (svc.envVars || [])
+        .filter((e) => e.fromService && e.fromService.name)
+        .map((e) => ({ key: e.key, name: e.fromService.name, property: e.fromService.property || 'host' })),
+      fromDatabaseRefs: (svc.envVars || [])
+        .filter((e) => e.fromDatabase && e.fromDatabase.name)
+        .map((e) => ({ key: e.key, name: e.fromDatabase.name, property: e.fromDatabase.property || 'connectionString' })),
     });
     for (const ev of svc.envVars || []) {
       if (ev.sync === false) {
@@ -297,6 +304,17 @@ function parseRenderYaml(yamlText) {
     const portEv = envVars.find((e) => e.key.toUpperCase() === 'PORT' && e.value);
     if (portEv) port = portEv.value;
 
+    const rawDockerCmd = s?.dockerCommand;
+    const dockerCommand = Array.isArray(rawDockerCmd)
+      ? rawDockerCmd.map((x) => String(x)).join(' ')
+      : String(rawDockerCmd || '').trim();
+    const rawDisk = s?.disk && typeof s.disk === 'object' ? s.disk : null;
+    const disk = rawDisk && rawDisk.mountPath ? {
+      name: String(rawDisk.name || `${s?.name || 'svc'}-disk`).trim(),
+      mountPath: String(rawDisk.mountPath).trim(),
+      sizeGB: Math.min(1000, Math.max(1, Math.round(Number(rawDisk.sizeGB || 10)))),
+    } : null;
+
     return {
       type: String(s?.type || 'web').trim(),
       name: String(s?.name || '').trim(),
@@ -304,9 +322,11 @@ function parseRenderYaml(yamlText) {
       image: typeof s?.image === 'string' ? s.image.trim() : String(s?.image?.url || '').trim(),
       dockerfilePath: String(s?.dockerfilePath || '').trim(),
       dockerContext: String(s?.dockerContext || '.').trim(),
+      dockerCommand,
       buildCommand: String(s?.buildCommand || '').trim(),
       startCommand: String(s?.startCommand || '').trim(),
       healthCheckPath: String(s?.healthCheckPath || '').trim(),
+      disk,
       port,
       envVars,
     };
@@ -2595,9 +2615,13 @@ const server = http.createServer(async (req, res) => {
           createdResources.push({ kind: 'postgres', id: pg.postgresId, name: db.name });
         }
 
-        // Provision web / worker services
+        // Provision & wire web / private / worker services in 2 passes so fromService works in any order
         let primaryUrl = `https://${safeSlug}.${DOKPLOY_APPS_DOMAIN}`;
         const existingApps = targetProj?.environments?.[0]?.applications || [];
+        const serviceConnections = {};
+        const preparedServices = [];
+
+        // Pass 1: Match or create every service and register its internal connection info
         for (let i = 0; i < parsed.services.length; i++) {
           const svc = parsed.services[i];
           const svcName = svc.name || rawName;
@@ -2614,9 +2638,35 @@ const server = http.createServer(async (req, res) => {
             }),
           });
           const applicationId = app.applicationId;
+          const internalHost = app.appName || svcSlug;
+          const svcPort = String(svc.port || '10000');
+          const isPublicWeb = svc.type === 'web' || svc.type === 'static' || !svc.type;
+          const connInfo = {
+            host: internalHost,
+            port: svcPort,
+            hostport: `${internalHost}:${svcPort}`,
+            url: isPublicWeb ? `https://${svcSlug}.${DOKPLOY_APPS_DOMAIN}` : `http://${internalHost}:${svcPort}`,
+            type: svc.type || 'web',
+            applicationId,
+          };
+          serviceConnections[svcName] = connInfo;
+          serviceConnections[svcSlug] = connInfo;
+          preparedServices.push({ svc, svcName, svcSlug, app, applicationId, internalHost, svcPort, isPublicWeb, idx: i });
+        }
+
+        // Pass 2: Configure source, persistent disks, envVars (fromDatabase + fromService), domains, and deploy
+        // Deploy private/worker dependencies first, then public web services
+        const deployOrder = [
+          ...preparedServices.filter((p) => !p.isPublicWeb),
+          ...preparedServices.filter((p) => p.isPublicWeb),
+        ];
+
+        for (const item of deployOrder) {
+          const { svc, svcName, svcSlug, applicationId, isPublicWeb, idx } = item;
+          let currentApp = null;
           const existingEnvMap = {};
           try {
-            const currentApp = await dokploy(`/api/application.one?applicationId=${encodeURIComponent(applicationId)}`);
+            currentApp = await dokploy(`/api/application.one?applicationId=${encodeURIComponent(applicationId)}`);
             for (const line of String(currentApp?.env || '').split(/\r?\n/)) {
               const trimmed = line.trim();
               if (!trimmed || trimmed.startsWith('#') || !trimmed.includes('=')) continue;
@@ -2668,24 +2718,81 @@ const server = http.createServer(async (req, res) => {
             }
           }
 
-          // Resolve envVars (static values, generateValue, fromDatabase properties, and default PORT=10000)
+          if (svc.dockerCommand || svc.startCommand) {
+            try {
+              await dokploy('/api/application.update', {
+                method: 'POST',
+                body: JSON.stringify({
+                  applicationId,
+                  command: svc.dockerCommand || svc.startCommand,
+                }),
+              });
+            } catch {}
+          }
+
+          // Attach persistent disk if specified in render.yaml (e.g. disk: { name, mountPath, sizeGB })
+          if (svc.disk && svc.disk.mountPath) {
+            try {
+              const existingMounts = Array.isArray(currentApp?.mounts) ? currentApp.mounts : [];
+              const alreadyMounted = existingMounts.find((m) => m.mountPath === svc.disk.mountPath);
+              if (!alreadyMounted) {
+                const volName = (svc.disk.name || `${svcSlug}-disk`).toLowerCase().replace(/[^a-z0-9-_]/g, '');
+                const createdMount = await dokploy('/api/mounts.create', {
+                  method: 'POST',
+                  body: JSON.stringify({
+                    type: 'volume',
+                    volumeName: volName,
+                    mountPath: svc.disk.mountPath,
+                    serviceType: 'application',
+                    serviceId: applicationId,
+                  }),
+                });
+                const sizes = readDiskSizes();
+                sizes[applicationId] = svc.disk.sizeGB;
+                if (createdMount?.mountId) sizes[`mount:${createdMount.mountId}`] = svc.disk.sizeGB;
+                writeDiskSizes(sizes);
+              } else {
+                const sizes = readDiskSizes();
+                sizes[applicationId] = svc.disk.sizeGB;
+                if (alreadyMounted.mountId) sizes[`mount:${alreadyMounted.mountId}`] = svc.disk.sizeGB;
+                writeDiskSizes(sizes);
+              }
+            } catch {}
+          }
+
+          // Resolve envVars (static values, generateValue, fromDatabase, fromService, and sync:false)
           const envLines = [];
-          let port = 10000;
+          let port = parseInt(svc.port || '10000', 10) || 10000;
           let hasPort = false;
           for (const ev of svc.envVars || []) {
             if (!ev.key) continue;
             if (ev.key.toUpperCase() === 'PORT') {
               hasPort = true;
-              const pNum = parseInt(ev.value || '10000', 10);
+              const pNum = parseInt(ev.value || String(port), 10);
               if (!Number.isNaN(pNum)) port = pNum;
             }
             if (ev.fromDatabase?.name && dbConnections[ev.fromDatabase.name]) {
               const prop = ev.fromDatabase.property || 'connectionString';
               const resolved = dbConnections[ev.fromDatabase.name][prop] ?? dbConnections[ev.fromDatabase.name].connectionString;
               envLines.push(`${ev.key}=${resolved}`);
+            } else if (ev.fromService?.name && serviceConnections[ev.fromService.name]) {
+              const svcConn = serviceConnections[ev.fromService.name];
+              const prop = (ev.fromService.property || 'host').toLowerCase();
+              const resolved = prop === 'hostport'
+                ? svcConn.hostport
+                : prop === 'port'
+                  ? svcConn.port
+                  : prop === 'url'
+                    ? svcConn.url
+                    : svcConn.host;
+              envLines.push(`${ev.key}=${resolved}`);
             } else if (ev.generateValue) {
-              const rand = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
-              envLines.push(`${ev.key}=${rand}`);
+              if (existingEnvMap[ev.key] !== undefined) {
+                envLines.push(`${ev.key}=${existingEnvMap[ev.key]}`);
+              } else {
+                const rand = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+                envLines.push(`${ev.key}=${rand}`);
+              }
             } else if (ev.sync === false) {
               if (body.envOverrides?.[ev.key] !== undefined) {
                 envLines.push(`${ev.key}=${body.envOverrides[ev.key]}`);
@@ -2712,7 +2819,7 @@ const server = http.createServer(async (req, res) => {
               existingKeys.add(k);
             }
           }
-          if (!hasPort) envLines.push(`PORT=${port}`);
+          if (!hasPort && isPublicWeb) envLines.push(`PORT=${port}`);
 
           if (envLines.length > 0) {
             await dokploy('/api/application.saveEnvironment', {
@@ -2728,8 +2835,8 @@ const server = http.createServer(async (req, res) => {
           }
 
           const host = `${svcSlug}.${DOKPLOY_APPS_DOMAIN}`;
-          if (i === 0) primaryUrl = `https://${host}`;
-          if (svc.type === 'web' || svc.type === 'static' || !svc.type) {
+          if (idx === 0 || isPublicWeb) primaryUrl = `https://${host}`;
+          if (isPublicWeb) {
             await dokploy('/api/domain.create', {
               method: 'POST',
               body: JSON.stringify({
@@ -2747,7 +2854,16 @@ const server = http.createServer(async (req, res) => {
             method: 'POST',
             body: JSON.stringify({ applicationId }),
           });
-          createdResources.push({ kind: 'web', id: applicationId, name: svcName, url: `https://${host}` });
+          createdResources.push({
+            kind: 'web',
+            type: svc.type || 'web',
+            id: applicationId,
+            name: svcName,
+            host: item.internalHost,
+            port: String(port),
+            disk: svc.disk || null,
+            url: isPublicWeb ? `https://${host}` : `internal://${item.internalHost}:${port}`,
+          });
         }
 
         return sendJson(res, 201, {
