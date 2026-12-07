@@ -1731,10 +1731,261 @@
       font-size: 13.5px;
       line-height: 1.65;
       color: var(--text-primary);
-      white-space: pre-wrap;
       word-break: break-word;
       flex: 1;
     }
+
+    .wm-avatar {
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      background: #1d4ed8;
+      color: #ffffff;
+      font-weight: 700;
+      font-size: 15px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      text-transform: uppercase;
+    }
+
+    .wm-more-wrap { position: relative; display: inline-flex; align-items: center; gap: 4px; }
+    .wm-more-menu {
+      display: none;
+      position: absolute;
+      top: calc(100% + 4px);
+      right: 0;
+      width: 220px;
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14);
+      padding: 6px 0;
+      z-index: 60;
+    }
+    .wm-more-menu.open { display: block; }
+    .wm-more-item {
+      width: 100%;
+      text-align: left;
+      background: none;
+      border: none;
+      padding: 8px 14px;
+      font-size: 12.5px;
+      color: var(--text-primary);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .wm-more-item:hover { background: #f1f5f9; }
+    .wm-more-sep { height: 1px; background: #e2e8f0; margin: 4px 0; }
+
+    .wm-att-section {
+      padding: 14px 24px;
+      border-top: 1px dashed #cbd5e1;
+      background: #ffffff;
+    }
+    .wm-att-card {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: #f8fafc;
+      margin: 6px 8px 0 0;
+      font-size: 12.5px;
+    }
+    .wm-bottom-actions {
+      padding: 14px 24px 20px;
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .wm-pill-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 16px;
+      border-radius: 999px;
+      border: 1px solid #cbd5e1;
+      background: #ffffff;
+      color: var(--text-primary);
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .wm-pill-btn:hover { background: #f1f5f9; }
+
+    /* Gmail-Style Floating Compose Modal (non-blocking) */
+    .wm-compose-float {
+      display: none;
+      position: fixed;
+      right: 24px;
+      bottom: 0;
+      width: 560px;
+      max-width: calc(100vw - 24px);
+      height: 560px;
+      max-height: calc(100vh - 24px);
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-bottom: none;
+      border-radius: 12px 12px 0 0;
+      box-shadow: 0 12px 40px rgba(15, 23, 42, 0.24);
+      z-index: 1200;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .wm-compose-float.open { display: flex; }
+    .wm-compose-float.minimized {
+      height: 44px;
+      width: 300px;
+    }
+    .wm-compose-float.minimized .wm-compose-body-wrap,
+    .wm-compose-float.minimized .wm-compose-footer { display: none; }
+    .wm-compose-float.expanded {
+      right: 50%;
+      bottom: 50%;
+      transform: translate(50%, 50%);
+      width: 820px;
+      height: 660px;
+      border-bottom: 1px solid #cbd5e1;
+      border-radius: 12px;
+    }
+    .wm-compose-header {
+      background: #f1f5f9;
+      border-bottom: 1px solid #e2e8f0;
+      padding: 10px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      cursor: pointer;
+      user-select: none;
+    }
+    .wm-compose-header-title {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+    .wm-compose-win-btns { display: flex; align-items: center; gap: 4px; }
+    .wm-compose-win-btn {
+      width: 26px;
+      height: 26px;
+      border: none;
+      background: transparent;
+      border-radius: 5px;
+      cursor: pointer;
+      color: var(--text-secondary);
+      font-size: 14px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .wm-compose-win-btn:hover { background: #e2e8f0; color: var(--text-primary); }
+    .wm-compose-body-wrap {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      overflow-y: auto;
+      background: #ffffff;
+    }
+    .wm-compose-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 14px;
+      border-bottom: 1px solid #f1f5f9;
+      font-size: 12.5px;
+    }
+    .wm-compose-row-label {
+      color: var(--text-muted);
+      min-width: 46px;
+      font-size: 12.5px;
+    }
+    .wm-compose-row input {
+      flex: 1;
+      border: none;
+      outline: none;
+      font-size: 13px;
+      color: var(--text-primary);
+      background: transparent;
+    }
+    .wm-compose-editor {
+      flex: 1;
+      min-height: 170px;
+      padding: 12px 14px;
+      outline: none;
+      font-size: 13.5px;
+      line-height: 1.55;
+      color: var(--text-primary);
+      overflow-y: auto;
+    }
+    .wm-compose-editor:empty::before {
+      content: attr(data-placeholder);
+      color: #94a3b8;
+      pointer-events: none;
+    }
+    .wm-fmt-bar {
+      display: none;
+      align-items: center;
+      gap: 4px;
+      padding: 6px 12px;
+      border-top: 1px solid #e2e8f0;
+      background: #f8fafc;
+      flex-wrap: wrap;
+    }
+    .wm-fmt-bar.open { display: flex; }
+    .wm-tool-btn {
+      border: none;
+      background: transparent;
+      border-radius: 6px;
+      padding: 5px 8px;
+      cursor: pointer;
+      color: var(--text-secondary);
+      font-size: 13px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .wm-tool-btn:hover { background: #e2e8f0; color: var(--text-primary); }
+    .wm-tool-btn.active { background: #dbeafe; color: #1d4ed8; }
+    .wm-compose-footer {
+      padding: 10px 12px;
+      border-top: 1px solid #e2e8f0;
+      background: #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      position: relative;
+    }
+    .wm-emoji-pop {
+      display: none;
+      position: absolute;
+      bottom: 52px;
+      left: 110px;
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16);
+      z-index: 30;
+      width: 220px;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+    .wm-emoji-pop.open { display: flex; }
+    .wm-emoji-btn {
+      border: none;
+      background: transparent;
+      font-size: 18px;
+      cursor: pointer;
+      padding: 4px;
+      border-radius: 6px;
+    }
+    .wm-emoji-btn:hover { background: #f1f5f9; }
     /* --- Render-Inspired App Hosting & Blueprint UI --- */
     .paas-subview { display: none; }
     .paas-subview.active { display: block; }
@@ -5223,6 +5474,7 @@ YOUR_HOSTNAME</pre>
           <button class="btn btn-primary" id="wm-compose-btn" style="width:100%; margin-bottom:8px;">+ Compose</button>
           <div id="wm-folders-list" style="display:flex; flex-direction:column; gap:2px;"></div>
           <button type="button" class="btn btn-secondary btn-sm" id="wm-contact-groups-btn" style="width:100%; margin-top:10px; justify-content:flex-start;">👥 Contact Groups</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="wm-signature-btn" style="width:100%; margin-top:6px; justify-content:flex-start;">🏢 Business Signature</button>
           <div style="flex:1;"></div>
           <div style="padding:10px 8px; border-top:1px solid var(--border); font-size:11px; color:var(--text-muted);">
             <div id="wm-signed-email" style="font-weight:600; color:var(--text-primary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-bottom:6px;"></div>
@@ -5269,6 +5521,75 @@ YOUR_HOSTNAME</pre>
         </div>
         <div style="padding:12px 24px 16px; border-top:1px solid #f1f5f9; display:flex; justify-content:flex-end;">
           <button type="button" class="btn btn-secondary" id="wm-cg-modal-done">Done</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL: BUSINESS PORTFOLIO & EMAIL SIGNATURE -->
+    <div class="drawer-backdrop" id="wm-signature-modal-backdrop" style="align-items:center; justify-content:center;">
+      <div style="background:#ffffff; border:1px solid var(--border); border-radius:12px; width:540px; max-width:94vw; box-shadow:0 20px 50px rgba(15,23,42,0.18); overflow:hidden;">
+        <div style="padding:18px 24px 14px; border-bottom:1px solid #f1f5f9; display:flex; align-items:center; justify-content:space-between;">
+          <h2 style="margin:0; font-size:17px; font-weight:700;">Business Portfolio &amp; Signature</h2>
+          <button type="button" class="icon-btn" id="wm-sig-modal-close">✕</button>
+        </div>
+        <div style="padding:18px 24px; display:flex; flex-direction:column; gap:12px; max-height:74vh; overflow-y:auto;">
+          <label style="display:flex; align-items:center; gap:8px; font-size:13px; font-weight:600; cursor:pointer;">
+            <input type="checkbox" id="wm-sig-enabled" />
+            <span>Automatically append Business Signature &amp; Logo to outgoing emails</span>
+          </label>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+            <div>
+              <label style="font-size:12px; font-weight:600; display:block; margin-bottom:4px;">Full Name</label>
+              <input type="text" class="input" id="wm-sig-fullname" placeholder="e.g. Kelly Ibama" style="margin-bottom:0;" />
+            </div>
+            <div>
+              <label style="font-size:12px; font-weight:600; display:block; margin-bottom:4px;">Role / Title</label>
+              <input type="text" class="input" id="wm-sig-title" placeholder="e.g. Accountant" style="margin-bottom:0;" />
+            </div>
+          </div>
+          <div>
+            <label style="font-size:12px; font-weight:600; display:block; margin-bottom:4px;">Company / Business Name</label>
+            <input type="text" class="input" id="wm-sig-company" placeholder="e.g. Icon Oasis Services Limited" style="margin-bottom:0;" />
+          </div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+            <div>
+              <label style="font-size:12px; font-weight:600; display:block; margin-bottom:4px;">Phone (optional)</label>
+              <input type="text" class="input" id="wm-sig-phone" placeholder="+234 ..." style="margin-bottom:0;" />
+            </div>
+            <div>
+              <label style="font-size:12px; font-weight:600; display:block; margin-bottom:4px;">Website (optional)</label>
+              <input type="text" class="input" id="wm-sig-website" placeholder="https://..." style="margin-bottom:0;" />
+            </div>
+          </div>
+          <div>
+            <label style="font-size:12px; font-weight:600; display:block; margin-bottom:6px;">Business Logo</label>
+            <div style="display:flex; align-items:center; gap:10px;">
+              <input type="file" id="wm-sig-logo-file" accept="image/*" style="display:none;" />
+              <button type="button" class="btn btn-secondary btn-sm" id="wm-sig-logo-upload-btn">Upload Logo Image</button>
+              <button type="button" class="btn btn-danger-ghost btn-sm" id="wm-sig-logo-clear-btn" style="display:none;">Remove Logo</button>
+            </div>
+          </div>
+          <div style="background:#f8fafc; border:1px solid var(--border); border-radius:8px; padding:12px;">
+            <div style="font-size:11px; font-weight:700; color:var(--text-muted); text-transform:uppercase; margin-bottom:8px;">Signature Preview</div>
+            <div id="wm-sig-preview"></div>
+          </div>
+        </div>
+        <div style="padding:12px 24px 16px; border-top:1px solid #f1f5f9; display:flex; justify-content:flex-end; gap:8px;">
+          <button type="button" class="btn btn-secondary" id="wm-sig-cancel-btn">Cancel</button>
+          <button type="button" class="btn btn-primary" id="wm-sig-save-btn">Save Signature</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL: SHOW ORIGINAL MESSAGE -->
+    <div class="drawer-backdrop" id="wm-original-modal-backdrop" style="align-items:center; justify-content:center;">
+      <div style="background:#ffffff; border:1px solid var(--border); border-radius:12px; width:640px; max-width:94vw; box-shadow:0 20px 50px rgba(15,23,42,0.18); overflow:hidden;">
+        <div style="padding:16px 22px; border-bottom:1px solid #f1f5f9; display:flex; align-items:center; justify-content:space-between;">
+          <h2 style="margin:0; font-size:16px; font-weight:700;">Original Message Details</h2>
+          <button type="button" class="icon-btn" id="wm-orig-close-btn">✕</button>
+        </div>
+        <div style="padding:16px 22px; max-height:70vh; overflow-y:auto;">
+          <pre id="wm-orig-content" style="margin:0; font-family:var(--mono); font-size:12px; background:#0f172a; color:#e2e8f0; padding:14px; border-radius:8px; white-space:pre-wrap; word-break:break-all;"></pre>
         </div>
       </div>
     </div>
@@ -5509,62 +5830,116 @@ YOUR_HOSTNAME</pre>
     </div>
   </div>
 
-  <!-- Slide-over Compose Email Drawer -->
-  <div class="drawer-backdrop" id="wm-compose-backdrop">
-    <div class="drawer">
-      <div class="drawer-header">
-        <h2>New Message</h2>
-        <button class="drawer-close" id="wm-compose-close-btn" aria-label="Close">×</button>
+  <!-- Gmail-Style Floating Compose Window (non-blocking) -->
+  <div class="wm-compose-float" id="wm-compose-float">
+    <div class="wm-compose-header" id="wm-compose-header">
+      <span class="wm-compose-header-title" id="wm-compose-title">New Message</span>
+      <div class="wm-compose-win-btns">
+        <button type="button" class="wm-compose-win-btn" id="wm-compose-min-btn" title="Minimize">−</button>
+        <button type="button" class="wm-compose-win-btn" id="wm-compose-expand-btn" title="Full screen">⤢</button>
+        <button type="button" class="wm-compose-win-btn" id="wm-compose-close-btn" title="Save &amp; close">×</button>
       </div>
-      <div class="drawer-body">
-        <div class="form-group">
-          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px;">
-            <label for="wm-compose-to" style="margin:0;">To</label>
-            <select class="select" id="wm-compose-group-select" style="width:auto; max-width:220px; font-size:11.5px; padding:3px 8px;">
-              <option value="">+ Insert Group...</option>
-            </select>
-          </div>
-          <input class="input" type="text" id="wm-compose-to" placeholder="recipient@gmail.com, team@iecloudbase.com" style="margin-bottom:0;" />
+    </div>
+
+    <div class="wm-compose-body-wrap">
+      <div class="wm-compose-row">
+        <span class="wm-compose-row-label">From</span>
+        <span id="wm-compose-from" style="font-size:12.5px; color:var(--text-primary); font-weight:500;"></span>
+      </div>
+      <div class="wm-compose-row">
+        <span class="wm-compose-row-label">To</span>
+        <input type="text" id="wm-compose-to" placeholder="recipient@gmail.com, team@iecloudbase.com" />
+        <select class="select" id="wm-compose-group-select" style="width:auto; max-width:150px; font-size:11px; padding:2px 6px;">
+          <option value="">+ Group</option>
+        </select>
+        <button type="button" class="wm-tool-btn" id="wm-compose-cc-toggle" style="font-size:11.5px; padding:2px 6px;">Cc</button>
+        <button type="button" class="wm-tool-btn" id="wm-compose-bcc-toggle" style="font-size:11.5px; padding:2px 6px;">Bcc</button>
+      </div>
+      <div class="wm-compose-row" id="wm-compose-cc-row" style="display:none;">
+        <span class="wm-compose-row-label">Cc</span>
+        <input type="text" id="wm-compose-cc" placeholder="cc@example.com" />
+      </div>
+      <div class="wm-compose-row" id="wm-compose-bcc-row" style="display:none;">
+        <span class="wm-compose-row-label">Bcc</span>
+        <input type="text" id="wm-compose-bcc" placeholder="bcc@example.com" />
+      </div>
+      <div class="wm-compose-row">
+        <input type="text" id="wm-compose-subject" placeholder="Subject" style="font-weight:500;" />
+      </div>
+
+      <div id="wm-compose-editor" class="wm-compose-editor" contenteditable="true" data-placeholder="Write your message..."></div>
+      <textarea id="wm-compose-plain-body" style="display:none; flex:1; min-height:170px; border:none; outline:none; padding:12px 14px; font-family:var(--mono); font-size:12.5px; resize:none;" placeholder="Plain text message..."></textarea>
+
+      <div id="wm-compose-sig-preview" style="display:none; padding:8px 14px; border-top:1px dashed #e2e8f0; background:#fafafa;"></div>
+
+      <div id="wm-compose-files-list" style="display:flex; flex-wrap:wrap; gap:6px; padding:0 14px 8px;"></div>
+
+      <div id="wm-compose-recall-panel" style="margin:0 12px 8px; background:#f8fafc; border:1px solid var(--border); border-radius:8px; padding:8px 10px; display:flex; flex-direction:column; gap:6px;">
+        <label style="display:flex; align-items:center; gap:8px; font-size:12px; font-weight:600; color:var(--text-primary); cursor:pointer; margin:0;">
+          <input type="checkbox" id="wm-compose-recallable" checked />
+          <span>↩ Recallable Delivery <span style="font-weight:400; color:var(--text-secondary);">(take back message &amp; files after sending)</span></span>
+        </label>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <select class="select" id="wm-compose-recall-mode" style="flex:1; min-width:150px; font-size:11.5px; padding:4px 6px;">
+            <option value="zero_cache" selected>Mode: Zero-Cache Secure Card (100% Revocable)</option>
+            <option value="inline">Mode: Inline Preview Card</option>
+          </select>
+          <select class="select" id="wm-compose-recall-window" style="width:auto; min-width:115px; font-size:11.5px; padding:4px 6px;">
+            <option value="0" selected>Window: Anytime</option>
+            <option value="12">Window: 12 Hours</option>
+            <option value="24">Window: 24 Hours</option>
+            <option value="168">Window: 7 Days</option>
+          </select>
         </div>
-        <div class="form-group">
-          <label for="wm-compose-subject">Subject</label>
-          <input class="input" type="text" id="wm-compose-subject" placeholder="Subject" style="margin-bottom:0;" />
-        </div>
-        <div class="form-group" style="flex:1; display:flex; flex-direction:column;">
-          <label for="wm-compose-body">Message</label>
-          <textarea class="input" id="wm-compose-body" rows="9" placeholder="Write your message..." style="flex:1; font-family:var(--sans); resize:vertical; margin-bottom:0;"></textarea>
-        </div>
-        <div style="display:flex; flex-direction:column; gap:8px;">
-          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
-            <input type="file" id="wm-compose-file-input" multiple style="display:none;" />
-            <button type="button" class="btn btn-secondary btn-sm" id="wm-compose-attach-btn">📎 Attach File</button>
-            <span style="font-size:11.5px; color:var(--text-muted);">Max 10 MB per file · Recallable when Recallable Delivery is ON</span>
-          </div>
-          <div id="wm-compose-files-list" style="display:flex; flex-wrap:wrap; gap:6px;"></div>
-        </div>
-        <div style="background:#f8fafc; border:1px solid var(--border); border-radius:8px; padding:10px 12px; display:flex; flex-direction:column; gap:8px;">
-          <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:600; color:var(--text-primary); cursor:pointer; margin:0;">
-            <input type="checkbox" id="wm-compose-recallable" checked />
-            <span>↩ Recallable Delivery <span style="font-weight:400; color:var(--text-secondary);">(take back message &amp; files after sending)</span></span>
-          </label>
-          <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <select class="select" id="wm-compose-recall-mode" style="flex:1; min-width:170px; font-size:12px; padding:5px 8px;">
-              <option value="zero_cache" selected>Mode: Zero-Cache Secure Card (100% Revocable)</option>
-              <option value="inline">Mode: Inline Preview Card</option>
-            </select>
-            <select class="select" id="wm-compose-recall-window" style="width:auto; min-width:130px; font-size:12px; padding:5px 8px;">
-              <option value="0" selected>Window: Anytime</option>
-              <option value="12">Window: 12 Hours</option>
-              <option value="24">Window: 24 Hours</option>
-              <option value="168">Window: 7 Days</option>
-            </select>
+      </div>
+    </div>
+
+    <div class="wm-fmt-bar" id="wm-fmt-bar">
+      <button type="button" class="wm-tool-btn" data-cmd="bold" title="Bold"><strong>B</strong></button>
+      <button type="button" class="wm-tool-btn" data-cmd="italic" title="Italic"><em>I</em></button>
+      <button type="button" class="wm-tool-btn" data-cmd="underline" title="Underline"><u>U</u></button>
+      <button type="button" class="wm-tool-btn" data-cmd="insertUnorderedList" title="Bulleted list">• List</button>
+      <button type="button" class="wm-tool-btn" data-cmd="insertOrderedList" title="Numbered list">1. List</button>
+      <button type="button" class="wm-tool-btn" data-cmd="removeFormat" title="Clear formatting">Tx</button>
+    </div>
+
+    <div class="wm-compose-footer">
+      <div style="display:flex; align-items:center; gap:2px; flex-wrap:wrap;">
+        <button type="button" class="btn btn-primary btn-sm" id="wm-compose-send-btn" style="border-radius:999px; padding:7px 18px; margin-right:6px;">Send</button>
+        <button type="button" class="wm-tool-btn active" id="wm-compose-fmt-toggle" title="Formatting options (Aa)"><strong>Aa</strong></button>
+        <input type="file" id="wm-compose-file-input" multiple style="display:none;" />
+        <button type="button" class="wm-tool-btn" id="wm-compose-attach-btn" title="Attach files">📎</button>
+        <button type="button" class="wm-tool-btn" id="wm-compose-link-btn" title="Insert link">🔗</button>
+        <button type="button" class="wm-tool-btn" id="wm-compose-emoji-btn" title="Insert emoji">😊</button>
+        <input type="file" id="wm-compose-inline-img-input" accept="image/*" style="display:none;" />
+        <button type="button" class="wm-tool-btn" id="wm-compose-img-btn" title="Insert photo">🖼️</button>
+        <button type="button" class="wm-tool-btn active" id="wm-compose-confidential-btn" title="Toggle Recallable / Confidential mode">🔒</button>
+        <button type="button" class="wm-tool-btn" id="wm-compose-sig-toggle-btn" title="Toggle Business Signature">🖊️</button>
+        <div style="position:relative;">
+          <button type="button" class="wm-tool-btn" id="wm-compose-more-btn" title="More options">⋮</button>
+          <div class="wm-more-menu" id="wm-compose-more-menu" style="bottom:36px; top:auto; left:0; right:auto;">
+            <button type="button" class="wm-more-item" id="wm-compose-fullscreen-opt">⤢ Default to full screen</button>
+            <button type="button" class="wm-more-item" id="wm-compose-plaintext-opt">✕ Plain text mode</button>
+            <button type="button" class="wm-more-item" id="wm-compose-print-opt">🖨️ Print draft</button>
+            <button type="button" class="wm-more-item" id="wm-compose-spell-opt">✓ Spell check</button>
           </div>
         </div>
       </div>
-      <div class="drawer-footer">
-        <button class="btn btn-secondary" id="wm-compose-cancel-btn">Cancel</button>
-        <button class="btn btn-primary" id="wm-compose-send-btn">Send Email</button>
+
+      <div class="wm-emoji-pop" id="wm-emoji-pop">
+        <button type="button" class="wm-emoji-btn">😊</button>
+        <button type="button" class="wm-emoji-btn">👍</button>
+        <button type="button" class="wm-emoji-btn">🙏</button>
+        <button type="button" class="wm-emoji-btn">🎉</button>
+        <button type="button" class="wm-emoji-btn">✅</button>
+        <button type="button" class="wm-emoji-btn">📎</button>
+        <button type="button" class="wm-emoji-btn">📄</button>
+        <button type="button" class="wm-emoji-btn">💼</button>
+        <button type="button" class="wm-emoji-btn">👋</button>
+        <button type="button" class="wm-emoji-btn">🔥</button>
       </div>
+
+      <button type="button" class="wm-tool-btn" id="wm-compose-discard-btn" title="Discard draft">🗑️</button>
     </div>
   </div>
 

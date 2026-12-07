@@ -3429,20 +3429,32 @@ const wmMessagesList = $('#wm-messages-list');
 const wmReaderPane = $('#wm-reader-pane');
 
 const wmComposeBtn = $('#wm-compose-btn');
-const wmComposeBackdrop = $('#wm-compose-backdrop');
+const wmComposeFloat = $('#wm-compose-float');
 const wmComposeCloseBtn = $('#wm-compose-close-btn');
-const wmComposeCancelBtn = $('#wm-compose-cancel-btn');
+const wmComposeMinBtn = $('#wm-compose-min-btn');
+const wmComposeExpandBtn = $('#wm-compose-expand-btn');
+const wmComposeDiscardBtn = $('#wm-compose-discard-btn');
 const wmComposeSendBtn = $('#wm-compose-send-btn');
+const wmComposeFrom = $('#wm-compose-from');
 const wmComposeTo = $('#wm-compose-to');
+const wmComposeCc = $('#wm-compose-cc');
+const wmComposeBcc = $('#wm-compose-bcc');
+const wmComposeCcRow = $('#wm-compose-cc-row');
+const wmComposeBccRow = $('#wm-compose-bcc-row');
 const wmComposeSubject = $('#wm-compose-subject');
-const wmComposeBody = $('#wm-compose-body');
+const wmComposeEditor = $('#wm-compose-editor');
+const wmComposePlainBody = $('#wm-compose-plain-body');
 const wmComposeRecallable = $('#wm-compose-recallable');
 const wmComposeRecallMode = $('#wm-compose-recall-mode');
 const wmComposeRecallWindow = $('#wm-compose-recall-window');
+const wmComposeRecallPanel = $('#wm-compose-recall-panel');
 const wmComposeAttachBtn = $('#wm-compose-attach-btn');
 const wmComposeFileInput = $('#wm-compose-file-input');
 const wmComposeFilesList = $('#wm-compose-files-list');
 
+let wmComposePlainMode = false;
+let wmComposeIncludeSig = true;
+let wmBusinessSignature = { enabled: false, fullName: '', jobTitle: '', company: '', phone: '', website: '', logoDataUrl: '' };
 let wmComposeAttachments = []; // [{ name, type, size, dataBase64 }]
 
 function renderWmComposeAttachments() {
@@ -3531,6 +3543,7 @@ async function wmSignIn(email, password) {
       await loadWmMessages();
     }
     loadWmContactGroups();
+    loadWmSignature();
     setStatus(`Webmail: ${email}`, 'connected');
   } catch (e) {
     wmLoginErr.textContent = e.message;
@@ -3647,6 +3660,12 @@ function renderWmFolders() {
     btn.addEventListener('click', async () => {
       wmActiveFolderId = f.id;
       wmSelectedMsgId = null;
+      wmReaderPane.innerHTML = `
+        <div class="empty-box" style="margin:auto;">
+          <h3>Select a message to read</h3>
+          <p>Click any email in the list, or click <strong>+ Compose</strong> to send a new message.</p>
+        </div>
+      `;
       renderWmFolders();
       await loadWmMessages();
     });
@@ -3703,6 +3722,91 @@ function renderWmMessages() {
   });
 }
 
+function renderSignatureHtml(sig) {
+  if (!sig || (!sig.fullName && !sig.jobTitle && !sig.company && !sig.logoDataUrl)) return '';
+  const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const logoImg = sig.logoDataUrl
+    ? `<img src="${sig.logoDataUrl}" alt="${esc(sig.company || 'Logo')}" style="max-height:52px; max-width:130px; object-fit:contain; border-radius:6px; display:block;" />`
+    : '';
+  return `
+    <div style="display:flex; align-items:center; gap:12px; font-family:var(--sans);">
+      ${logoImg ? `<div>${logoImg}</div>` : ''}
+      <div>
+        ${sig.fullName ? `<div style="font-size:13.5px; font-weight:700; color:#0f172a;">${esc(sig.fullName)}</div>` : ''}
+        ${sig.jobTitle ? `<div style="font-size:12px; color:#475569;">${esc(sig.jobTitle)}</div>` : ''}
+        ${sig.company ? `<div style="font-size:12.5px; font-weight:600; color:#0f172a;">${esc(sig.company)}</div>` : ''}
+        ${(sig.phone || sig.website) ? `<div style="font-size:11.5px; color:#64748b; margin-top:2px;">${[sig.phone, sig.website].filter(Boolean).map(esc).join(' · ')}</div>` : ''}
+      </div>
+    </div>
+  `;
+}
+
+function updateWmComposeSignaturePreview() {
+  const box = $('#wm-compose-sig-preview');
+  if (!box) return;
+  if (wmComposeIncludeSig && wmBusinessSignature?.enabled) {
+    const html = renderSignatureHtml(wmBusinessSignature);
+    if (html) {
+      box.innerHTML = html;
+      box.style.display = 'block';
+      return;
+    }
+  }
+  box.style.display = 'none';
+  box.innerHTML = '';
+}
+
+async function loadWmSignature() {
+  if (!wmSession?.email) return;
+  try {
+    const data = await resellerFetch(`/webmail/signature?email=${encodeURIComponent(wmSession.email)}`);
+    if (data?.signature) {
+      wmBusinessSignature = data.signature;
+      localStorage.setItem(`iecloudbase-sig:${wmSession.email.toLowerCase()}`, JSON.stringify(wmBusinessSignature));
+    } else {
+      const cached = localStorage.getItem(`iecloudbase-sig:${wmSession.email.toLowerCase()}`);
+      if (cached) wmBusinessSignature = JSON.parse(cached);
+    }
+  } catch {
+    try {
+      const cached = localStorage.getItem(`iecloudbase-sig:${wmSession.email.toLowerCase()}`);
+      if (cached) wmBusinessSignature = JSON.parse(cached);
+    } catch {}
+  }
+  updateWmComposeSignaturePreview();
+}
+
+function sanitizeEmailHtml(rawHtml) {
+  const tmp = document.createElement('div');
+  tmp.innerHTML = String(rawHtml || '');
+  tmp.querySelectorAll('script, style, iframe, object, embed, form').forEach((el) => el.remove());
+  tmp.querySelectorAll('*').forEach((el) => {
+    [...el.attributes].forEach((attr) => {
+      const n = attr.name.toLowerCase();
+      if (n.startsWith('on') || (n === 'href' && attr.value.trim().toLowerCase().startsWith('javascript:'))) {
+        el.removeAttribute(attr.name);
+      }
+    });
+  });
+  return tmp.innerHTML;
+}
+
+function prefillComposeAndOpen({ to = '', cc = '', subject = '', html = '', text = '' } = {}) {
+  openWmCompose(false);
+  if (wmComposeTo) wmComposeTo.value = to;
+  if (cc && wmComposeCc && wmComposeCcRow) {
+    wmComposeCc.value = cc;
+    wmComposeCcRow.style.display = 'flex';
+  }
+  if (wmComposeSubject) wmComposeSubject.value = subject;
+  if (wmComposePlainMode && wmComposePlainBody) {
+    wmComposePlainBody.value = text || '';
+  } else if (wmComposeEditor) {
+    wmComposeEditor.innerHTML = html || (text ? `<br><br><blockquote style="margin:0 0 0 8px;padding-left:10px;border-left:2px solid #cbd5e1;color:#475569;white-space:pre-wrap;">${text.replace(/</g, '&lt;')}</blockquote>` : '');
+  }
+  wmComposeEditor?.focus();
+}
+
 function renderWmReader(m) {
   wmReaderPane.innerHTML = '';
   const head = document.createElement('div');
@@ -3722,11 +3826,29 @@ function renderWmReader(m) {
   const meta = document.createElement('div');
   meta.className = 'wm-reader-meta';
 
+  const leftWrap = document.createElement('div');
+  leftWrap.style.cssText = 'display:flex; align-items:center; gap:12px; min-width:0;';
+  const initial = ((m.fromName || m.from || '?').trim()[0] || '?').toUpperCase();
+  const avatar = document.createElement('div');
+  avatar.className = 'wm-avatar';
+  avatar.textContent = initial;
+
   const info = document.createElement('div');
-  info.innerHTML = `<div><strong>From:</strong> ${m.from}</div><div><strong>To:</strong> ${m.to || wmSession.email} · ${formatMailDate(m.receivedAt)}</div>`;
+  info.style.cssText = 'min-width:0;';
+  const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  info.innerHTML = `
+    <div style="font-size:13px; color:var(--text-primary);"><strong>${esc(m.fromName || m.from)}</strong> <span style="color:var(--text-muted); font-size:12px;">&lt;${esc(m.from)}&gt;</span></div>
+    <div style="font-size:12px; color:var(--text-secondary);">to ${esc(m.to || wmSession.email)}${m.cc ? ` · Cc: ${esc(m.cc)}` : ''}</div>
+  `;
+  leftWrap.append(avatar, info);
 
   const btns = document.createElement('div');
   btns.style.cssText = 'display:flex; gap:6px; align-items:center; flex-wrap:wrap;';
+
+  const dateSpan = document.createElement('span');
+  dateSpan.style.cssText = 'font-size:12px; color:var(--text-muted); margin-right:4px;';
+  dateSpan.textContent = formatMailDate(m.receivedAt);
+  btns.appendChild(dateSpan);
 
   const activeFolder = (wmSession?.folders || []).find((f) => f.id === wmActiveFolderId);
   const isSentMessage =
@@ -3774,26 +3896,57 @@ function renderWmReader(m) {
     btns.appendChild(recallBtn);
   }
 
-  const replyBtn = document.createElement('button');
-  replyBtn.className = 'btn btn-secondary btn-sm';
-  replyBtn.textContent = 'Reply';
-  replyBtn.addEventListener('click', () => {
-    wmComposeTo.value = m.from;
-    wmComposeSubject.value = m.subject.startsWith('Re:') ? m.subject : `Re: ${m.subject}`;
-    wmComposeBody.value = `\n\n--- Original Message ---\n${m.body}`;
-    wmComposeBackdrop.classList.add('open');
-    wmComposeBody.focus();
+  const starBtn = document.createElement('button');
+  starBtn.className = 'wm-tool-btn';
+  starBtn.title = m.starred ? 'Starred' : 'Not starred';
+  starBtn.textContent = m.starred ? '⭐' : '☆';
+  starBtn.addEventListener('click', async () => {
+    const next = !m.starred;
+    m.starred = next;
+    starBtn.textContent = next ? '⭐' : '☆';
+    try {
+      await resellerFetch('/webmail/flags', {
+        method: 'POST',
+        body: JSON.stringify({ email: wmSession.email, password: wmSession.password, messageId: m.id, flagged: next }),
+      });
+    } catch {}
   });
+
+  const doReply = () => prefillComposeAndOpen({
+    to: m.from,
+    subject: m.subject.startsWith('Re:') ? m.subject : `Re: ${m.subject}`,
+    text: `\n\nOn ${formatMailDate(m.receivedAt)}, ${m.from} wrote:\n${m.body}`,
+  });
+
+  const doReplyAll = () => {
+    const allRecips = [m.from, ...(m.to || '').split(','), ...(m.cc || '').split(',')]
+      .map((x) => x.trim())
+      .filter((x) => x && x.toLowerCase() !== (wmSession?.email || '').toLowerCase());
+    prefillComposeAndOpen({
+      to: [...new Set(allRecips)].join(', ') || m.from,
+      subject: m.subject.startsWith('Re:') ? m.subject : `Re: ${m.subject}`,
+      text: `\n\nOn ${formatMailDate(m.receivedAt)}, ${m.from} wrote:\n${m.body}`,
+    });
+  };
+
+  const doForward = () => prefillComposeAndOpen({
+    to: '',
+    subject: m.subject.startsWith('Fwd:') ? m.subject : `Fwd: ${m.subject}`,
+    text: `\n\n---------- Forwarded message ---------\nFrom: ${m.from}\nDate: ${formatMailDate(m.receivedAt)}\nSubject: ${m.subject}\nTo: ${m.to || wmSession.email}\n\n${m.body}`,
+  });
+
+  const replyIconBtn = document.createElement('button');
+  replyIconBtn.className = 'wm-tool-btn';
+  replyIconBtn.title = 'Reply';
+  replyIconBtn.textContent = '↩';
+  replyIconBtn.addEventListener('click', doReply);
 
   const isTrashFolder =
     activeFolder?.role === 'trash' ||
     (activeFolder?.name || '').toLowerCase().includes('deleted') ||
     (activeFolder?.name || '').toLowerCase().includes('trash');
 
-  const delBtn = document.createElement('button');
-  delBtn.className = 'btn btn-danger-ghost btn-sm';
-  delBtn.textContent = isTrashFolder ? 'Delete Forever' : 'Delete';
-  delBtn.addEventListener('click', async () => {
+  const doDelete = async () => {
     const res = await resellerFetch('/webmail/delete', {
       method: 'POST',
       body: JSON.stringify({
@@ -3807,55 +3960,373 @@ function renderWmReader(m) {
     wmReaderPane.innerHTML = `<div class="empty-box" style="margin:auto;"><h3>${res?.movedToTrash ? 'Moved to Deleted Items' : 'Message permanently deleted'}</h3></div>`;
     setStatus(res?.movedToTrash ? 'Moved message to Deleted Items' : 'Message permanently deleted', 'connected');
     await loadWmMessages();
-  });
+  };
 
-  btns.append(replyBtn, delBtn);
-  meta.append(info, btns);
+  // Gmail-style ⋮ More Actions dropdown
+  const moreWrap = document.createElement('div');
+  moreWrap.className = 'wm-more-wrap';
+  const moreBtn = document.createElement('button');
+  moreBtn.className = 'wm-tool-btn';
+  moreBtn.title = 'More';
+  moreBtn.textContent = '⋮';
+  const moreMenu = document.createElement('div');
+  moreMenu.className = 'wm-more-menu';
+  moreMenu.innerHTML = `
+    <button type="button" class="wm-more-item" data-act="reply">↩ Reply</button>
+    <button type="button" class="wm-more-item" data-act="reply-all">↩ Reply to all</button>
+    <button type="button" class="wm-more-item" data-act="forward">↪ Forward</button>
+    <div class="wm-more-sep"></div>
+    <button type="button" class="wm-more-item" data-act="delete">🗑️ ${isTrashFolder ? 'Delete Forever' : 'Delete'}</button>
+    <button type="button" class="wm-more-item" data-act="unread">✉️ Mark as unread</button>
+    <div class="wm-more-sep"></div>
+    <button type="button" class="wm-more-item" data-act="print">🖨️ Print</button>
+    <button type="button" class="wm-more-item" data-act="download">⬇️ Download message (.eml)</button>
+    <button type="button" class="wm-more-item" data-act="original">&lt;&gt; Show original</button>
+  `;
+  moreBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    moreMenu.classList.toggle('open');
+  });
+  document.addEventListener('click', () => moreMenu.classList.remove('open'), { once: true });
+  moreMenu.addEventListener('click', async (e) => {
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    moreMenu.classList.remove('open');
+    if (act === 'reply') doReply();
+    else if (act === 'reply-all') doReplyAll();
+    else if (act === 'forward') doForward();
+    else if (act === 'delete') await doDelete();
+    else if (act === 'unread') {
+      m.unread = true;
+      await resellerFetch('/webmail/flags', {
+        method: 'POST',
+        body: JSON.stringify({ email: wmSession.email, password: wmSession.password, messageId: m.id, seen: false }),
+      }).catch(() => {});
+      renderWmMessages();
+      setStatus('Marked message as unread', 'connected');
+    } else if (act === 'print') {
+      const w = window.open('', '_blank', 'width=800,height=650');
+      if (w) {
+        w.document.write(`<html><head><title>${esc(m.subject)}</title></head><body style="font-family:sans-serif;padding:24px;"><h2>${esc(m.subject)}</h2><p><strong>From:</strong> ${esc(m.from)}<br/><strong>To:</strong> ${esc(m.to)}<br/><strong>Date:</strong> ${esc(m.receivedAt)}</p><hr/><div>${m.htmlBody ? sanitizeEmailHtml(m.htmlBody) : `<pre style="white-space:pre-wrap;font-family:sans-serif;">${esc(m.body)}</pre>`}</div></body></html>`);
+        w.document.close();
+        w.print();
+      }
+    } else if (act === 'download') {
+      const eml = `From: ${m.from}\r\nTo: ${m.to || wmSession.email}\r\nSubject: ${m.subject}\r\nDate: ${m.receivedAt}\r\nMessage-ID: ${m.messageIdHeader || ''}\r\n\r\n${m.body}\r\n`;
+      const blob = new Blob([eml], { type: 'message/rfc822' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${(m.subject || 'message').replace(/[^a-zA-Z0-9._-]/g, '_')}.eml`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } else if (act === 'original') {
+      const origModal = $('#wm-original-modal-backdrop');
+      const origPre = $('#wm-orig-content');
+      if (origPre) {
+        origPre.textContent = `Message-ID: ${m.messageIdHeader || m.id}\nFrom: ${m.from}\nTo: ${m.to}\nCc: ${m.cc || '—'}\nDate: ${m.receivedAt}\nSubject: ${m.subject}\n\n${m.body}`;
+      }
+      origModal?.classList.add('open');
+    }
+  });
+  moreWrap.append(moreBtn, moreMenu);
+
+  btns.append(starBtn, replyIconBtn, moreWrap);
+  meta.append(leftWrap, btns);
   head.append(subj, meta);
 
   const bodyEl = document.createElement('div');
   bodyEl.className = 'wm-reader-body';
-  bodyEl.textContent = m.body;
+  if (m.htmlBody) {
+    bodyEl.innerHTML = sanitizeEmailHtml(m.htmlBody);
+  } else {
+    bodyEl.style.whiteSpace = 'pre-wrap';
+    bodyEl.textContent = m.body;
+  }
 
   wmReaderPane.append(head, bodyEl);
+
+  if (Array.isArray(m.attachments) && m.attachments.length > 0) {
+    const attSec = document.createElement('div');
+    attSec.className = 'wm-att-section';
+    attSec.innerHTML = `<div style="font-size:12px; font-weight:700; color:var(--text-secondary);">${m.attachments.length} attachment${m.attachments.length > 1 ? 's' : ''}</div>`;
+    m.attachments.forEach((a) => {
+      const kb = a.size < 1024 ? `${a.size} B` : a.size < 1048576 ? `${(a.size / 1024).toFixed(1)} KB` : `${(a.size / 1048576).toFixed(2)} MB`;
+      const card = document.createElement('div');
+      card.className = 'wm-att-card';
+      card.innerHTML = `<span>📎</span><strong>${esc(a.name)}</strong><span style="color:var(--text-muted);">${kb}</span>`;
+      attSec.appendChild(card);
+    });
+    wmReaderPane.appendChild(attSec);
+  }
+
+  const bottomBar = document.createElement('div');
+  bottomBar.className = 'wm-bottom-actions';
+  const bReply = document.createElement('button');
+  bReply.className = 'wm-pill-btn';
+  bReply.textContent = '↩ Reply';
+  bReply.addEventListener('click', doReply);
+  const bReplyAll = document.createElement('button');
+  bReplyAll.className = 'wm-pill-btn';
+  bReplyAll.textContent = '↩ Reply to all';
+  bReplyAll.addEventListener('click', doReplyAll);
+  const bForward = document.createElement('button');
+  bForward.className = 'wm-pill-btn';
+  bForward.textContent = '↪ Forward';
+  bForward.addEventListener('click', doForward);
+  bottomBar.append(bReply, bReplyAll, bForward);
+  wmReaderPane.appendChild(bottomBar);
 }
 
 wmRefreshBtn.addEventListener('click', loadWmMessages);
 wmSearchInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') loadWmMessages(); });
 
-function openWmCompose() {
-  wmComposeTo.value = '';
-  wmComposeSubject.value = '';
-  wmComposeBody.value = '';
-  wmComposeAttachments = [];
-  renderWmComposeAttachments();
-  if (wmComposeRecallable) wmComposeRecallable.checked = true;
-  if (wmComposeRecallMode) {
-    wmComposeRecallMode.value = 'zero_cache';
-    wmComposeRecallMode.disabled = false;
+function openWmCompose(resetFields = true) {
+  if (wmComposeFrom) wmComposeFrom.textContent = wmSession?.email || '';
+  if (resetFields) {
+    if (wmComposeTo) wmComposeTo.value = '';
+    if (wmComposeCc) wmComposeCc.value = '';
+    if (wmComposeBcc) wmComposeBcc.value = '';
+    if (wmComposeCcRow) wmComposeCcRow.style.display = 'none';
+    if (wmComposeBccRow) wmComposeBccRow.style.display = 'none';
+    if (wmComposeSubject) wmComposeSubject.value = '';
+    if (wmComposeEditor) wmComposeEditor.innerHTML = '';
+    if (wmComposePlainBody) wmComposePlainBody.value = '';
+    wmComposeAttachments = [];
+    renderWmComposeAttachments();
+    if (wmComposeRecallable) wmComposeRecallable.checked = true;
+    if (wmComposeRecallMode) {
+      wmComposeRecallMode.value = 'zero_cache';
+      wmComposeRecallMode.disabled = false;
+    }
+    if (wmComposeRecallWindow) {
+      wmComposeRecallWindow.value = '0';
+      wmComposeRecallWindow.disabled = false;
+    }
   }
-  if (wmComposeRecallWindow) {
-    wmComposeRecallWindow.value = '0';
-    wmComposeRecallWindow.disabled = false;
-  }
+  wmComposeIncludeSig = Boolean(wmBusinessSignature?.enabled);
+  $('#wm-compose-sig-toggle-btn')?.classList.toggle('active', wmComposeIncludeSig);
+  updateWmComposeSignaturePreview();
   loadWmContactGroups();
-  wmComposeBackdrop.classList.add('open');
-  wmComposeTo.focus();
+  wmComposeFloat?.classList.remove('minimized');
+  wmComposeFloat?.classList.add('open');
+  if (resetFields) wmComposeTo?.focus();
 }
 
 function closeWmCompose() {
-  wmComposeBackdrop.classList.remove('open');
+  wmComposeFloat?.classList.remove('open', 'minimized', 'expanded');
 }
 
-wmComposeBtn.addEventListener('click', openWmCompose);
+wmComposeBtn.addEventListener('click', () => openWmCompose(true));
 wmComposeCloseBtn.addEventListener('click', closeWmCompose);
-wmComposeCancelBtn.addEventListener('click', closeWmCompose);
-wmComposeBackdrop.addEventListener('click', (e) => { if (e.target === wmComposeBackdrop) closeWmCompose(); });
+wmComposeDiscardBtn?.addEventListener('click', () => {
+  if (wmComposeTo) wmComposeTo.value = '';
+  if (wmComposeSubject) wmComposeSubject.value = '';
+  if (wmComposeEditor) wmComposeEditor.innerHTML = '';
+  if (wmComposePlainBody) wmComposePlainBody.value = '';
+  wmComposeAttachments = [];
+  renderWmComposeAttachments();
+  closeWmCompose();
+});
+wmComposeMinBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  wmComposeFloat?.classList.remove('expanded');
+  wmComposeFloat?.classList.toggle('minimized');
+});
+$('#wm-compose-header')?.addEventListener('click', (e) => {
+  if (e.target.closest('button')) return;
+  if (wmComposeFloat?.classList.contains('minimized')) {
+    wmComposeFloat.classList.remove('minimized');
+  }
+});
+wmComposeExpandBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  wmComposeFloat?.classList.remove('minimized');
+  wmComposeFloat?.classList.toggle('expanded');
+});
+$('#wm-compose-cc-toggle')?.addEventListener('click', () => {
+  if (wmComposeCcRow) wmComposeCcRow.style.display = wmComposeCcRow.style.display === 'none' ? 'flex' : 'none';
+  wmComposeCc?.focus();
+});
+$('#wm-compose-bcc-toggle')?.addEventListener('click', () => {
+  if (wmComposeBccRow) wmComposeBccRow.style.display = wmComposeBccRow.style.display === 'none' ? 'flex' : 'none';
+  wmComposeBcc?.focus();
+});
+$('#wm-compose-fmt-toggle')?.addEventListener('click', () => {
+  $('#wm-fmt-bar')?.classList.toggle('open');
+});
+$('#wm-fmt-bar')?.querySelectorAll('[data-cmd]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    wmComposeEditor?.focus();
+    document.execCommand(btn.dataset.cmd, false, null);
+  });
+});
+$('#wm-compose-link-btn')?.addEventListener('click', () => {
+  const url = window.prompt('Enter URL (https://...):', 'https://');
+  if (!url) return;
+  wmComposeEditor?.focus();
+  document.execCommand('createLink', false, url);
+});
+$('#wm-compose-emoji-btn')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  $('#wm-emoji-pop')?.classList.toggle('open');
+});
+$('#wm-emoji-pop')?.querySelectorAll('.wm-emoji-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    wmComposeEditor?.focus();
+    document.execCommand('insertText', false, btn.textContent);
+    $('#wm-emoji-pop')?.classList.remove('open');
+  });
+});
+$('#wm-compose-img-btn')?.addEventListener('click', () => $('#wm-compose-inline-img-input')?.click());
+$('#wm-compose-inline-img-input')?.addEventListener('change', (e) => {
+  const file = e.target?.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    wmComposeEditor?.focus();
+    document.execCommand('insertImage', false, reader.result);
+  };
+  reader.readAsDataURL(file);
+  e.target.value = '';
+});
+$('#wm-compose-confidential-btn')?.addEventListener('click', () => {
+  if (!wmComposeRecallPanel) return;
+  const hidden = wmComposeRecallPanel.style.display === 'none';
+  wmComposeRecallPanel.style.display = hidden ? 'flex' : 'none';
+  $('#wm-compose-confidential-btn')?.classList.toggle('active', hidden);
+});
+$('#wm-compose-sig-toggle-btn')?.addEventListener('click', () => {
+  if (!wmBusinessSignature?.fullName && !wmBusinessSignature?.company && !wmBusinessSignature?.logoDataUrl) {
+    $('#wm-signature-btn')?.click();
+    return;
+  }
+  wmComposeIncludeSig = !wmComposeIncludeSig;
+  $('#wm-compose-sig-toggle-btn')?.classList.toggle('active', wmComposeIncludeSig);
+  updateWmComposeSignaturePreview();
+});
+$('#wm-compose-more-btn')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  $('#wm-compose-more-menu')?.classList.toggle('open');
+});
+$('#wm-compose-fullscreen-opt')?.addEventListener('click', () => {
+  $('#wm-compose-more-menu')?.classList.remove('open');
+  wmComposeFloat?.classList.remove('minimized');
+  wmComposeFloat?.classList.toggle('expanded');
+});
+$('#wm-compose-plaintext-opt')?.addEventListener('click', () => {
+  $('#wm-compose-more-menu')?.classList.remove('open');
+  wmComposePlainMode = !wmComposePlainMode;
+  if (wmComposePlainMode) {
+    if (wmComposePlainBody && wmComposeEditor) wmComposePlainBody.value = wmComposeEditor.innerText || '';
+    if (wmComposeEditor) wmComposeEditor.style.display = 'none';
+    if (wmComposePlainBody) wmComposePlainBody.style.display = 'block';
+  } else {
+    if (wmComposeEditor && wmComposePlainBody) wmComposeEditor.innerText = wmComposePlainBody.value || '';
+    if (wmComposePlainBody) wmComposePlainBody.style.display = 'none';
+    if (wmComposeEditor) wmComposeEditor.style.display = 'block';
+  }
+});
+$('#wm-compose-print-opt')?.addEventListener('click', () => {
+  $('#wm-compose-more-menu')?.classList.remove('open');
+  const w = window.open('', '_blank', 'width=760,height=600');
+  if (w) {
+    w.document.write(`<html><body style="font-family:sans-serif;padding:24px;"><h3>${(wmComposeSubject?.value || '(No Subject)').replace(/</g, '&lt;')}</h3><p><strong>To:</strong> ${(wmComposeTo?.value || '').replace(/</g, '&lt;')}</p><hr/>${wmComposePlainMode ? `<pre>${(wmComposePlainBody?.value || '').replace(/</g, '&lt;')}</pre>` : (wmComposeEditor?.innerHTML || '')}</body></html>`);
+    w.document.close();
+    w.print();
+  }
+});
+$('#wm-compose-spell-opt')?.addEventListener('click', () => {
+  $('#wm-compose-more-menu')?.classList.remove('open');
+  if (wmComposeEditor) {
+    wmComposeEditor.spellcheck = !wmComposeEditor.spellcheck;
+    setStatus(`Spell check ${wmComposeEditor.spellcheck ? 'enabled' : 'disabled'}`, 'connected');
+  }
+});
+
+// Business Portfolio & Signature Modal handlers
+let wmSigDraftLogo = '';
+function renderWmSigModalPreview() {
+  const box = $('#wm-sig-preview');
+  if (!box) return;
+  const sig = {
+    fullName: $('#wm-sig-fullname')?.value || '',
+    jobTitle: $('#wm-sig-title')?.value || '',
+    company: $('#wm-sig-company')?.value || '',
+    phone: $('#wm-sig-phone')?.value || '',
+    website: $('#wm-sig-website')?.value || '',
+    logoDataUrl: wmSigDraftLogo,
+  };
+  box.innerHTML = renderSignatureHtml(sig) || '<span style="font-size:12px; color:var(--text-muted);">Fill in your name, title, company, or upload a logo to preview.</span>';
+}
+
+$('#wm-signature-btn')?.addEventListener('click', () => {
+  if ($('#wm-sig-enabled')) $('#wm-sig-enabled').checked = Boolean(wmBusinessSignature.enabled);
+  if ($('#wm-sig-fullname')) $('#wm-sig-fullname').value = wmBusinessSignature.fullName || '';
+  if ($('#wm-sig-title')) $('#wm-sig-title').value = wmBusinessSignature.jobTitle || '';
+  if ($('#wm-sig-company')) $('#wm-sig-company').value = wmBusinessSignature.company || '';
+  if ($('#wm-sig-phone')) $('#wm-sig-phone').value = wmBusinessSignature.phone || '';
+  if ($('#wm-sig-website')) $('#wm-sig-website').value = wmBusinessSignature.website || '';
+  wmSigDraftLogo = wmBusinessSignature.logoDataUrl || '';
+  if ($('#wm-sig-logo-clear-btn')) $('#wm-sig-logo-clear-btn').style.display = wmSigDraftLogo ? 'inline-flex' : 'none';
+  renderWmSigModalPreview();
+  $('#wm-signature-modal-backdrop')?.classList.add('open');
+});
+['#wm-sig-fullname', '#wm-sig-title', '#wm-sig-company', '#wm-sig-phone', '#wm-sig-website'].forEach((sel) => {
+  $(sel)?.addEventListener('input', renderWmSigModalPreview);
+});
+$('#wm-sig-logo-upload-btn')?.addEventListener('click', () => $('#wm-sig-logo-file')?.click());
+$('#wm-sig-logo-file')?.addEventListener('change', (e) => {
+  const file = e.target?.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    wmSigDraftLogo = String(reader.result || '');
+    if ($('#wm-sig-logo-clear-btn')) $('#wm-sig-logo-clear-btn').style.display = 'inline-flex';
+    renderWmSigModalPreview();
+  };
+  reader.readAsDataURL(file);
+  e.target.value = '';
+});
+$('#wm-sig-logo-clear-btn')?.addEventListener('click', () => {
+  wmSigDraftLogo = '';
+  $('#wm-sig-logo-clear-btn').style.display = 'none';
+  renderWmSigModalPreview();
+});
+$('#wm-sig-modal-close')?.addEventListener('click', () => $('#wm-signature-modal-backdrop')?.classList.remove('open'));
+$('#wm-sig-cancel-btn')?.addEventListener('click', () => $('#wm-signature-modal-backdrop')?.classList.remove('open'));
+$('#wm-orig-close-btn')?.addEventListener('click', () => $('#wm-original-modal-backdrop')?.classList.remove('open'));
+
+$('#wm-sig-save-btn')?.addEventListener('click', async () => {
+  if (!wmSession?.email) return;
+  const payload = {
+    email: wmSession.email,
+    enabled: Boolean($('#wm-sig-enabled')?.checked),
+    fullName: ($('#wm-sig-fullname')?.value || '').trim(),
+    jobTitle: ($('#wm-sig-title')?.value || '').trim(),
+    company: ($('#wm-sig-company')?.value || '').trim(),
+    phone: ($('#wm-sig-phone')?.value || '').trim(),
+    website: ($('#wm-sig-website')?.value || '').trim(),
+    logoDataUrl: wmSigDraftLogo,
+  };
+  try {
+    const res = await resellerFetch('/webmail/signature', { method: 'POST', body: JSON.stringify(payload) });
+    wmBusinessSignature = res?.signature || payload;
+    localStorage.setItem(`iecloudbase-sig:${wmSession.email.toLowerCase()}`, JSON.stringify(wmBusinessSignature));
+    wmComposeIncludeSig = Boolean(wmBusinessSignature.enabled);
+    updateWmComposeSignaturePreview();
+    $('#wm-signature-modal-backdrop')?.classList.remove('open');
+    setStatus('Business Signature saved', 'connected');
+  } catch (err) {
+    setStatus(`Failed to save signature: ${err.message}`, 'error');
+  }
+});
 
 wmComposeSendBtn.addEventListener('click', async () => {
   if (!wmSession) return;
   const to = wmComposeTo.value.trim();
-  if (!to) return;
+  if (!to) return setStatus('Enter at least one recipient in To', 'error');
+  const plainText = wmComposePlainMode ? (wmComposePlainBody?.value || '') : (wmComposeEditor?.innerText || '');
+  const htmlBody = wmComposePlainMode ? '' : (wmComposeEditor?.innerHTML || '');
   wmComposeSendBtn.disabled = true;
   wmComposeSendBtn.textContent = 'Sending...';
   try {
@@ -3865,8 +4336,12 @@ wmComposeSendBtn.addEventListener('click', async () => {
         email: wmSession.email,
         password: wmSession.password,
         to,
+        cc: wmComposeCc?.value.trim() || '',
+        bcc: wmComposeBcc?.value.trim() || '',
         subject: wmComposeSubject.value.trim(),
-        body: wmComposeBody.value,
+        body: plainText,
+        htmlBody,
+        includeSignature: wmComposeIncludeSig,
         attachments: wmComposeAttachments,
         recallable: wmComposeRecallable ? wmComposeRecallable.checked : false,
         recallMode: wmComposeRecallMode ? wmComposeRecallMode.value : 'zero_cache',
@@ -3880,7 +4355,7 @@ wmComposeSendBtn.addEventListener('click', async () => {
     setStatus(`Send failed: ${e.message}`, 'error');
   } finally {
     wmComposeSendBtn.disabled = false;
-    wmComposeSendBtn.textContent = 'Send Email';
+    wmComposeSendBtn.textContent = 'Send';
   }
 });
 

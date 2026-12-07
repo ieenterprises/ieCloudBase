@@ -1483,6 +1483,47 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { deleted: true });
     }
 
+    if (req.method === 'GET' && pathname === '/webmail/signature') {
+      const email = (url.searchParams.get('email') || '').trim().toLowerCase();
+      if (!email) return sendJson(res, 400, { error: 'email query parameter is required' });
+      const sigFile = path.join(__dirname, '.webmail-signatures.json');
+      let all = {};
+      try { if (fs.existsSync(sigFile)) all = JSON.parse(fs.readFileSync(sigFile, 'utf-8') || '{}'); } catch {}
+      return sendJson(res, 200, { signature: all[email] || null });
+    }
+
+    if (req.method === 'POST' && pathname === '/webmail/signature') {
+      const body = await readBody(req);
+      const email = String(body.email || '').trim().toLowerCase();
+      if (!email) return sendJson(res, 400, { error: 'email is required' });
+      const sigFile = path.join(__dirname, '.webmail-signatures.json');
+      let all = {};
+      try { if (fs.existsSync(sigFile)) all = JSON.parse(fs.readFileSync(sigFile, 'utf-8') || '{}'); } catch {}
+      all[email] = {
+        enabled: Boolean(body.enabled),
+        fullName: String(body.fullName || '').trim(),
+        jobTitle: String(body.jobTitle || '').trim(),
+        company: String(body.company || '').trim(),
+        phone: String(body.phone || '').trim(),
+        website: String(body.website || '').trim(),
+        logoDataUrl: String(body.logoDataUrl || '').trim(),
+        updatedAt: new Date().toISOString(),
+      };
+      fs.writeFileSync(sigFile, JSON.stringify(all, null, 2), 'utf-8');
+      return sendJson(res, 200, { saved: true, signature: all[email] });
+    }
+
+    if (req.method === 'POST' && pathname === '/webmail/flags') {
+      const { email, password, messageId, seen, flagged } = await readBody(req);
+      if (!email || !password || !messageId) return sendJson(res, 400, { error: 'email, password, and messageId are required' });
+      const { auth, accountId } = await userJmapSession(email, password);
+      const patch = {};
+      if (typeof seen === 'boolean') patch['keywords/$seen'] = seen ? true : null;
+      if (typeof flagged === 'boolean') patch['keywords/$flagged'] = flagged ? true : null;
+      await userJmapCall(auth, [['Email/set', { accountId, update: { [messageId]: patch } }, 'f0']]);
+      return sendJson(res, 200, { updated: true });
+    }
+
     if (req.method === 'GET' && pathname === '/webmail/contact-groups') {
       const owner = (url.searchParams.get('email') || '').trim().toLowerCase();
       const store = readGroupMailStore();
@@ -1695,8 +1736,9 @@ const server = http.createServer(async (req, res) => {
           {
             accountId,
             '#ids': { resultOf: 'q0', name: 'Email/query', path: '/ids' },
-            properties: ['id', 'messageId', 'subject', 'from', 'to', 'receivedAt', 'preview', 'keywords', 'textBody', 'bodyValues'],
+            properties: ['id', 'messageId', 'subject', 'from', 'to', 'cc', 'receivedAt', 'preview', 'keywords', 'textBody', 'htmlBody', 'attachments', 'bodyValues'],
             fetchTextBodyValues: true,
+            fetchHTMLBodyValues: true,
           },
           'g0',
         ],
@@ -1704,7 +1746,9 @@ const server = http.createServer(async (req, res) => {
       const vault = readRecallVault();
       const list = (responses[1]?.[1]?.list || []).map((m) => {
         const partId = m.textBody?.[0]?.partId;
+        const htmlPartId = m.htmlBody?.[0]?.partId;
         const body = (partId && m.bodyValues?.[partId]?.value) || m.preview || '';
+        const htmlBody = (htmlPartId && m.bodyValues?.[htmlPartId]?.value) || '';
         const msgHdrs = Array.isArray(m.messageId) ? m.messageId : [];
         const vaultMatch = vault.items.find(
           (v) =>
@@ -1719,10 +1763,19 @@ const server = http.createServer(async (req, res) => {
           from: m.from?.[0]?.email || m.from?.[0]?.name || 'Unknown',
           fromName: m.from?.[0]?.name || m.from?.[0]?.email || 'Unknown',
           to: (m.to || []).map((t) => t.email).join(', '),
+          cc: (m.cc || []).map((c) => c.email).join(', '),
           receivedAt: m.receivedAt,
           preview: m.preview || '',
           unread: !m.keywords?.['$seen'],
+          starred: Boolean(m.keywords?.['$flagged']),
           body,
+          htmlBody,
+          attachments: (m.attachments || []).map((a) => ({
+            blobId: a.blobId,
+            name: a.name || 'attachment',
+            type: a.type || 'application/octet-stream',
+            size: a.size || 0,
+          })),
           recallInfo: vaultMatch
             ? {
                 recallId: vaultMatch.id,
@@ -1738,7 +1791,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'POST' && pathname === '/webmail/send') {
-      const { email, password, to, subject, body, recallable = false, recallWindowHours = 0, recallMode = 'zero_cache', attachments = [] } = await readBody(req);
+      const { email, password, to, cc = '', bcc = '', subject, body, htmlBody = '', includeSignature = true, recallable = false, recallWindowHours = 0, recallMode = 'zero_cache', attachments = [] } = await readBody(req);
       if (!email || !password || !to) return sendJson(res, 400, { error: 'email, password, and to are required' });
       const { auth, accountId } = await userJmapSession(email, password);
       const setupResp = await userJmapCall(
@@ -1813,7 +1866,32 @@ const server = http.createServer(async (req, res) => {
       const windowHoursNum = Math.max(0, parseInt(recallWindowHours || '0', 10) || 0);
 
       let outgoingBody = body || '';
-      let outgoingHtml = null;
+      let outgoingHtml = htmlBody ? String(htmlBody) : null;
+      if (includeSignature) {
+        try {
+          const sigFile = path.join(__dirname, '.webmail-signatures.json');
+          const sigAll = fs.existsSync(sigFile) ? JSON.parse(fs.readFileSync(sigFile, 'utf-8') || '{}') : {};
+          const sig = sigAll[email.toLowerCase()];
+          if (sig && sig.enabled && (sig.fullName || sig.company || sig.logoDataUrl)) {
+            const plainParts = [sig.fullName, sig.jobTitle, sig.company, [sig.phone, sig.website].filter(Boolean).join(' · ')].filter(Boolean);
+            if (plainParts.length) outgoingBody += `\n\n--\n${plainParts.join('\n')}`;
+            const logoImg = sig.logoDataUrl
+              ? `<img src="${sig.logoDataUrl}" alt="${escapeHtml(sig.company || 'Logo')}" style="max-height:54px;max-width:140px;object-fit:contain;border-radius:6px;display:block;" />`
+              : '';
+            const sigHtml =
+              `<div style="margin-top:20px;padding-top:14px;border-top:1px solid #e2e8f0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;display:flex;align-items:center;gap:14px;">` +
+              (logoImg ? `<div>${logoImg}</div>` : '') +
+              `<div>` +
+              (sig.fullName ? `<div style="font-size:14px;font-weight:700;color:#0f172a;">${escapeHtml(sig.fullName)}</div>` : '') +
+              (sig.jobTitle ? `<div style="font-size:12.5px;color:#475569;">${escapeHtml(sig.jobTitle)}</div>` : '') +
+              (sig.company ? `<div style="font-size:13px;font-weight:600;color:#0f172a;">${escapeHtml(sig.company)}</div>` : '') +
+              ((sig.phone || sig.website) ? `<div style="font-size:12px;color:#64748b;margin-top:2px;">${[sig.phone, sig.website].filter(Boolean).map(escapeHtml).join(' · ')}</div>` : '') +
+              `</div></div>`;
+            const baseHtml = outgoingHtml || `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:14px;color:#0f172a;white-space:pre-wrap;">${escapeHtml(body || '')}</div>`;
+            outgoingHtml = `${baseHtml}${sigHtml}`;
+          }
+        } catch {}
+      }
       let jmapAttachments = [];
       const vaultEntryPayload = {
         id: recallId,
@@ -1890,6 +1968,8 @@ const server = http.createServer(async (req, res) => {
         }
       }
 
+      const ccList = String(cc || '').split(',').map((a) => a.trim()).filter(Boolean).map((a) => ({ email: a }));
+      const bccList = String(bcc || '').split(',').map((a) => a.trim()).filter(Boolean).map((a) => ({ email: a }));
       const emailCreateObj = {
         mailboxIds: { [sentBox.id]: true },
         keywords: { $seen: true },
@@ -1897,6 +1977,8 @@ const server = http.createServer(async (req, res) => {
         from: [{ email }],
         ...(groupReplyTo ? { replyTo: [{ email: groupReplyTo }] } : {}),
         to: toList,
+        ...(ccList.length > 0 ? { cc: ccList } : {}),
+        ...(bccList.length > 0 ? { bcc: bccList } : {}),
         subject: subject || '(No Subject)',
         ...(jmapAttachments.length > 0 ? { attachments: jmapAttachments } : {}),
         ...(outgoingHtml
