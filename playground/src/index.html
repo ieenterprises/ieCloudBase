@@ -2259,10 +2259,11 @@
   <div id="app-main">
     <header id="topbar">
       <div class="topbar-breadcrumb">
+        <img id="topbar-brand-logo" src="https://raw.githubusercontent.com/ieenterprises/logo/main/Company%20Logo%203.png" alt="ieCloudbase" style="display:none; width:26px; height:26px; border-radius:50%; object-fit:contain; border:1px solid var(--border); background:#ffffff;" />
         <span>ieCloudbase</span>
         <span>/</span>
         <strong id="topbar-page-title">Sandboxes</strong>
-        <script>if(document.documentElement.classList.contains('standalone-mail-mode'))document.getElementById('topbar-page-title').textContent='Mail';</script>
+        <script>if(document.documentElement.classList.contains('standalone-mail-mode')){document.getElementById('topbar-page-title').textContent='Mail';document.getElementById('topbar-brand-logo').style.display='inline-block';}</script>
       </div>
       <div class="topbar-spacer"></div>
       <span id="status">Connected</span>
