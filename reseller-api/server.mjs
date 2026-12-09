@@ -1244,9 +1244,14 @@ const server = http.createServer(async (req, res) => {
       const token = String(body.token || '').trim();
       if (!token) return sendJson(res, 400, { error: 'Verification token is required' });
       const state = await loadPlatformState();
+      const already = state.users.find((u) => u.lastVerifiedToken === token && u.emailVerified === true);
+      if (already) {
+        return sendJson(res, 200, { verified: true, email: already.email, message: 'Your account is verified! You can now sign in.' });
+      }
       const user = state.users.find((u) => u.verifyToken === token && Number(u.verifyExpiresAt || 0) > Date.now());
       if (!user) return sendJson(res, 400, { error: 'Invalid or expired verification link' });
       user.emailVerified = true;
+      user.lastVerifiedToken = token;
       delete user.verifyToken;
       delete user.verifyExpiresAt;
       await savePlatformState(state);
