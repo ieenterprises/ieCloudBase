@@ -19,6 +19,15 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: Download Go modules (with retry)
+        run: |
+          for i in 1 2 3; do
+            go mod download && break
+            echo "go mod download attempt $i failed, retrying with HTTP/1.1..."
+            GODEBUG=http2client=0 go mod download && break
+            sleep 3
+          done
+
       - name: Check formatting
         run: make fmt-check
 
