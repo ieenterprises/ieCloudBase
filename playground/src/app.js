@@ -86,6 +86,7 @@ const VIEW_TITLES = {
   email: 'Email Hosting',
   webmail: 'Webmail Inbox',
   apikeys: 'API Keys',
+  billing: 'Billing & Revenue',
   snapshots: 'Snapshots',
 };
 
@@ -133,6 +134,8 @@ function switchView(viewName) {
     loadMailboxesFromServer();
   } else if (viewName === 'apps') {
     loadHostedApps();
+  } else if (viewName === 'billing') {
+    loadBillingOverview();
   }
 }
 
@@ -1687,18 +1690,326 @@ $('#reseller-open-cart-btn')?.addEventListener('click', () => {
   }
 });
 
+let platformAuthToken = localStorage.getItem('iecloudbase-auth-token') || '';
+let platformCurrentUser = null;
+let platformBillingConfig = { publicKey: '', pricing: { settlementCurrency: 'NGN', usdToNgn: 1600, fxBufferPct: 4, ratesFromUsd: { USD: 1, NGN: 1600, GBP: 0.79, EUR: 0.92, GHS: 15.5, KES: 129, ZAR: 18.2 }, prices: {} } };
+let platformDisplayCurrency = localStorage.getItem('iecloudbase-display-currency') || 'USD';
+
+function formatLocalMoney(usdAmount) {
+  const cur = platformDisplayCurrency || 'USD';
+  const rates = platformBillingConfig?.pricing?.ratesFromUsd || { USD: 1, NGN: 1600 };
+  const rate = rates[cur] || 1;
+  const val = Number(usdAmount || 0) * rate;
+  const symbols = { USD: '$', NGN: '₦', GBP: '£', EUR: '€', GHS: '₵', KES: 'KSh ', ZAR: 'R' };
+  return `${symbols[cur] || cur + ' '}${val.toLocaleString(undefined, { minimumFractionDigits: cur === 'NGN' ? 0 : 2, maximumFractionDigits: cur === 'NGN' ? 0 : 2 })}`;
+}
+
+function promptPaystackPayment({ action, amountUsd, description }) {
+  return new Promise((resolve, reject) => {
+    const modal = $('#paystack-checkout-modal');
+    const descEl = $('#ps-item-desc');
+    const usdEl = $('#ps-price-usd');
+    const localEl = $('#ps-price-local');
+    const errEl = $('#ps-modal-err');
+    const payBtn = $('#ps-pay-now-btn');
+    const cancelBtn = $('#ps-modal-cancel');
+    const closeBtn = $('#ps-modal-close');
+    if (!modal || !payBtn) return reject(new Error('Payment modal unavailable'));
+
+    const buf = 1 + (Number(platformBillingConfig?.pricing?.fxBufferPct || 4) / 100);
+    const ngnRate = Number(platformBillingConfig?.pricing?.usdToNgn || 1600);
+    const ngnTotal = Math.ceil(Number(amountUsd || 0) * buf * ngnRate);
+
+    if (descEl) descEl.textContent = description || action || 'ieCloudbase Service';
+    if (usdEl) usdEl.textContent = `USD Price: $${Number(amountUsd || 0).toFixed(2)} (${formatLocalMoney(amountUsd)} est.)`;
+    if (localEl) localEl.textContent = `Paystack Charge: ₦${ngnTotal.toLocaleString()} (NGN)`;
+    if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
+    payBtn.disabled = false;
+    payBtn.textContent = 'Pay with Paystack';
+    modal.classList.add('open');
+
+    const cleanup = () => {
+      modal.classList.remove('open');
+      payBtn.onclick = null;
+      if (cancelBtn) cancelBtn.onclick = null;
+      if (closeBtn) closeBtn.onclick = null;
+    };
+    const onCancel = () => { cleanup(); reject(new Error('Payment cancelled')); };
+    if (cancelBtn) cancelBtn.onclick = onCancel;
+    if (closeBtn) closeBtn.onclick = onCancel;
+
+    payBtn.onclick = async () => {
+      payBtn.disabled = true;
+      payBtn.textContent = 'Initializing Paystack...';
+      if (errEl) errEl.style.display = 'none';
+      try {
+        const initRes = await fetch(`${RESELLER_API}/billing/initialize`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Auth-Token': platformAuthToken },
+          body: JSON.stringify({ action, amountUsd, description }),
+        });
+        const initData = await initRes.json().catch(() => ({}));
+        if (!initRes.ok) throw new Error(initData.error || 'Failed to initialize Paystack');
+
+        const verifyAndFinish = async (ref) => {
+          payBtn.textContent = 'Verifying payment...';
+          const verRes = await fetch(`${RESELLER_API}/billing/verify`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Auth-Token': platformAuthToken },
+            body: JSON.stringify({ reference: ref, action, amountUsd, description }),
+          });
+          const verData = await verRes.json().catch(() => ({}));
+          if (!verRes.ok || !verData.verified) throw new Error(verData.error || 'Paystack verification failed');
+          cleanup();
+          resolve(ref);
+        };
+
+        if (window.PaystackPop && platformBillingConfig.publicKey) {
+          const handler = window.PaystackPop.setup({
+            key: platformBillingConfig.publicKey,
+            email: platformCurrentUser?.email || 'user@iecloudbase.com',
+            amount: Math.round(initData.amountCharged * 100),
+            currency: initData.currencyCharged || 'NGN',
+            ref: initData.reference,
+            callback: (resp) => { verifyAndFinish(resp.reference || initData.reference).catch((e) => { if (errEl) { errEl.textContent = e.message; errEl.style.display = 'block'; } payBtn.disabled = false; payBtn.textContent = 'Pay with Paystack'; }); },
+            onClose: () => { payBtn.disabled = false; payBtn.textContent = 'Pay with Paystack'; },
+          });
+          handler.openIframe();
+        } else {
+          window.open(initData.authorization_url, '_blank', 'width=520,height=680');
+          payBtn.disabled = false;
+          payBtn.textContent = 'I Have Completed Payment → Verify';
+          payBtn.onclick = () => {
+            payBtn.disabled = true;
+            verifyAndFinish(initData.reference).catch((e) => {
+              if (errEl) { errEl.textContent = e.message; errEl.style.display = 'block'; }
+              payBtn.disabled = false;
+              payBtn.textContent = 'I Have Completed Payment → Verify';
+            });
+          };
+        }
+      } catch (err) {
+        if (errEl) { errEl.textContent = err.message; errEl.style.display = 'block'; }
+        payBtn.disabled = false;
+        payBtn.textContent = 'Pay with Paystack';
+      }
+    };
+  });
+}
+
 async function resellerFetch(path, options = {}) {
   const res = await fetch(`${RESELLER_API}${path}`, {
     ...options,
     headers: {
       ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(platformAuthToken ? { 'X-Auth-Token': platformAuthToken } : {}),
       ...(options.headers || {}),
     },
   });
   const data = await res.json().catch(() => ({}));
+  if (res.status === 402 && data?.paymentRequired && !options._retriedPayment) {
+    const paymentRef = await promptPaystackPayment({
+      action: data.action,
+      amountUsd: data.amountUsd,
+      description: `ieCloudbase — ${String(data.action || 'Service').replace(/_/g, ' ')}`,
+    });
+    return resellerFetch(path, {
+      ...options,
+      _retriedPayment: true,
+      headers: {
+        ...(options.headers || {}),
+        'X-Payment-Reference': paymentRef,
+      },
+    });
+  }
   if (!res.ok) throw new Error(data.error || `${res.status} ${res.statusText}`);
   return data;
 }
+
+async function loadBillingOverview() {
+  const subsBox = $('#billing-subs-list');
+  const payBox = $('#billing-payments-list');
+  const kpiWrap = $('#billing-admin-kpis');
+  const pricingCard = $('#billing-admin-pricing-card');
+  try {
+    const data = await resellerFetch('/billing/overview');
+    const isAdmin = data.role === 'admin';
+    if (kpiWrap) kpiWrap.style.display = isAdmin ? 'grid' : 'none';
+    if (pricingCard) pricingCard.style.display = isAdmin ? 'block' : 'none';
+    if (isAdmin) {
+      if ($('#bill-kpi-mrr')) $('#bill-kpi-mrr').textContent = `$${Number(data.mrrUsd || 0).toFixed(2)}`;
+      if ($('#bill-kpi-rev')) $('#bill-kpi-rev').textContent = `$${Number(data.totalRevenueUsd || 0).toFixed(2)}`;
+      if ($('#bill-kpi-subs')) $('#bill-kpi-subs').textContent = (data.subscriptions || []).filter((s) => s.status === 'active').length;
+      if ($('#bill-kpi-users')) $('#bill-kpi-users').textContent = data.userCount || 0;
+      const p = data.pricing || {};
+      const pr = p.prices || {};
+      if ($('#bp-fx-ngn')) $('#bp-fx-ngn').value = p.usdToNgn ?? 1600;
+      if ($('#bp-fx-buf')) $('#bp-fx-buf').value = p.fxBufferPct ?? 4;
+      if ($('#bp-markup')) $('#bp-markup').value = p.markupUsd ?? 5;
+      if ($('#bp-web-starter')) $('#bp-web-starter').value = pr.webStarter ?? 7;
+      if ($('#bp-web-standard')) $('#bp-web-standard').value = pr.webStandard ?? 25;
+      if ($('#bp-web-pro')) $('#bp-web-pro').value = pr.webPro ?? 85;
+      if ($('#bp-postgres')) $('#bp-postgres').value = pr.postgres ?? 10.5;
+      if ($('#bp-redis')) $('#bp-redis').value = pr.redis ?? 10;
+      if ($('#bp-blueprint')) $('#bp-blueprint').value = pr.blueprint ?? 15;
+      if ($('#bp-sandbox')) $('#bp-sandbox').value = pr.sandbox ?? 5;
+      if ($('#bp-email-dom')) $('#bp-email-dom').value = pr.emailDomain ?? 4;
+      if ($('#bp-disk-gb')) $('#bp-disk-gb').value = pr.diskPerGb ?? 0.25;
+    }
+    const subs = data.subscriptions || [];
+    if (subsBox) {
+      subsBox.innerHTML = subs.length
+        ? subs.map((s) => `<div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #f1f5f9;"><div><strong>${s.resourceName}</strong> (${s.plan}) · <span style="color:var(--text-muted);">${s.email}</span></div><div><strong>$${Number(s.amountUsd || 0).toFixed(2)}</strong> (${formatLocalMoney(s.amountUsd)}) · <span class="badge ${s.status === 'active' ? 'badge-running' : 'badge-stopped'}">${s.status}</span> · Paid until ${new Date(s.paidUntil).toLocaleDateString()}</div></div>`).join('')
+        : 'No paid subscriptions yet.';
+    }
+    const pays = data.payments || [];
+    if (payBox) {
+      payBox.innerHTML = pays.length
+        ? pays.map((p) => `<div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #f1f5f9;"><div><strong>${p.description || p.action}</strong> · <code>${p.reference}</code> · <span style="color:var(--text-muted);">${p.email}</span></div><div><strong>$${Number(p.amountUsd || 0).toFixed(2)}</strong> (${p.currencyCharged} ${Number(p.amountCharged || 0).toLocaleString()}) · ${new Date(p.createdAt).toLocaleString()}</div></div>`).join('')
+        : 'No Paystack payments recorded yet.';
+    }
+  } catch (e) {
+    if (subsBox) subsBox.textContent = e.message;
+  }
+}
+
+$('#billing-refresh-btn')?.addEventListener('click', loadBillingOverview);
+$('#billing-autosuspend-btn')?.addEventListener('click', async () => {
+  try {
+    const r = await resellerFetch('/billing/autosuspend', { method: 'POST' });
+    setStatus(`Auto-suspend check complete (${r.suspendedCount || 0} suspended)`, 'connected');
+    await loadBillingOverview();
+  } catch (e) { setStatus(e.message, 'error'); }
+});
+$('#billing-save-pricing-btn')?.addEventListener('click', async () => {
+  try {
+    const res = await resellerFetch('/billing/pricing', {
+      method: 'PUT',
+      body: JSON.stringify({
+        usdToNgn: Number($('#bp-fx-ngn')?.value || 1600),
+        fxBufferPct: Number($('#bp-fx-buf')?.value || 4),
+        markupUsd: Number($('#bp-markup')?.value || 5),
+        prices: {
+          webStarter: Number($('#bp-web-starter')?.value || 7),
+          webStandard: Number($('#bp-web-standard')?.value || 25),
+          webPro: Number($('#bp-web-pro')?.value || 85),
+          postgres: Number($('#bp-postgres')?.value || 10.5),
+          redis: Number($('#bp-redis')?.value || 10),
+          blueprint: Number($('#bp-blueprint')?.value || 15),
+          sandbox: Number($('#bp-sandbox')?.value || 5),
+          emailDomain: Number($('#bp-email-dom')?.value || 4),
+          diskPerGb: Number($('#bp-disk-gb')?.value || 0.25),
+        },
+      }),
+    });
+    platformBillingConfig.pricing = res.pricing;
+    setStatus('Pricing & FX settings saved', 'connected');
+    await loadBillingOverview();
+  } catch (e) { setStatus(e.message, 'error'); }
+});
+
+(function initPlatformAuthAndCurrency() {
+  const curSel = $('#platform-currency-select');
+  if (curSel) {
+    curSel.value = platformDisplayCurrency;
+    curSel.addEventListener('change', () => {
+      platformDisplayCurrency = curSel.value;
+      localStorage.setItem('iecloudbase-display-currency', platformDisplayCurrency);
+      if ($('#view-billing')?.classList.contains('active')) loadBillingOverview();
+    });
+  }
+
+  fetch(`${RESELLER_API}/billing/config`).then((r) => r.json()).then((d) => {
+    if (d?.pricing) platformBillingConfig = d;
+  }).catch(() => {});
+
+  if (document.documentElement.classList.contains('standalone-mail-mode')) return;
+
+  const authScreen = $('#platform-auth-screen');
+  const topControls = $('#platform-topbar-controls');
+  const userPill = $('#platform-user-pill');
+  const tabIn = $('#pauth-tab-signin');
+  const tabUp = $('#pauth-tab-signup');
+  const nameWrap = $('#pauth-name-wrap');
+  const submitBtn = $('#pauth-submit-btn');
+  const errEl = $('#pauth-err');
+  let authMode = 'signin';
+
+  const applyUserSession = (user) => {
+    platformCurrentUser = user;
+    if (authScreen) authScreen.style.display = 'none';
+    if (topControls) topControls.style.display = 'flex';
+    if (userPill) {
+      userPill.textContent = user.role === 'admin' ? `${user.email} · Admin (Free)` : `${user.email}`;
+    }
+    loadHostedApps?.();
+    refreshSandboxes?.();
+  };
+
+  if (tabIn && tabUp) {
+    tabIn.addEventListener('click', () => {
+      authMode = 'signin';
+      tabIn.classList.add('active'); tabUp.classList.remove('active');
+      if (nameWrap) nameWrap.style.display = 'none';
+      if (submitBtn) submitBtn.textContent = 'Sign In';
+      if (errEl) errEl.style.display = 'none';
+    });
+    tabUp.addEventListener('click', () => {
+      authMode = 'signup';
+      tabUp.classList.add('active'); tabIn.classList.remove('active');
+      if (nameWrap) nameWrap.style.display = 'block';
+      if (submitBtn) submitBtn.textContent = 'Create Account';
+      if (errEl) errEl.style.display = 'none';
+    });
+  }
+
+  submitBtn?.addEventListener('click', async () => {
+    const email = ($('#pauth-email')?.value || '').trim();
+    const password = $('#pauth-password')?.value || '';
+    const name = ($('#pauth-name')?.value || '').trim();
+    if (errEl) errEl.style.display = 'none';
+    submitBtn.disabled = true;
+    try {
+      const endpoint = authMode === 'signup' ? '/auth/signup' : '/auth/login';
+      const r = await fetch(`${RESELLER_API}${endpoint}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password, name }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || 'Authentication failed');
+      platformAuthToken = d.token;
+      localStorage.setItem('iecloudbase-auth-token', d.token);
+      applyUserSession(d.user);
+    } catch (e) {
+      if (errEl) { errEl.textContent = e.message; errEl.style.display = 'block'; }
+    } finally {
+      submitBtn.disabled = false;
+    }
+  });
+
+  $('#platform-logout-btn')?.addEventListener('click', async () => {
+    try { await fetch(`${RESELLER_API}/auth/logout`, { method: 'POST', headers: { 'X-Auth-Token': platformAuthToken } }); } catch {}
+    platformAuthToken = '';
+    platformCurrentUser = null;
+    localStorage.removeItem('iecloudbase-auth-token');
+    if (topControls) topControls.style.display = 'none';
+    if (authScreen) authScreen.style.display = 'flex';
+  });
+
+  if (platformAuthToken) {
+    fetch(`${RESELLER_API}/auth/me`, { headers: { 'X-Auth-Token': platformAuthToken } })
+      .then((r) => (r.ok ? r.json() : Promise.reject()))
+      .then((d) => applyUserSession(d.user))
+      .catch(() => {
+        platformAuthToken = '';
+        localStorage.removeItem('iecloudbase-auth-token');
+        if (authScreen) authScreen.style.display = 'flex';
+      });
+  } else if (authScreen) {
+    authScreen.style.display = 'flex';
+  }
+})();
 
 function renderSearchTableRows() {
   if (lastSearchResults.length === 0) {

@@ -641,7 +641,7 @@ function sendJson(res, status, data) {
     'Content-Type': 'application/json',
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, PATCH, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Api-Key, X-User-Id',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Api-Key, X-User-Id, X-Auth-Token, X-Payment-Reference',
   });
   res.end(JSON.stringify(data));
 }
@@ -667,12 +667,204 @@ const SANDBOX_HOST = new URL(SANDBOX_API_BASE).hostname;
 
 const TLDS = ['com', 'io', 'net', 'org', 'xyz', 'app'];
 
+const PAYSTACK_SECRET_KEY = process.env.PAYSTACK_SECRET_KEY || '';
+const PAYSTACK_PUBLIC_KEY = process.env.PAYSTACK_PUBLIC_KEY || '';
+const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'ieenterprises.ai@gmail.com').trim().toLowerCase();
+const ADMIN_PASSWORD_HASH = process.env.ADMIN_PASSWORD_HASH || '';
+const PLATFORM_FILE = path.join(__dirname, '.iecloudbase-platform.json');
+
+const DEFAULT_PLATFORM_STATE = {
+  users: [],
+  sessions: {},
+  resources: { projects: {}, services: {}, sandboxes: {}, emailDomains: {}, mailboxes: {} },
+  pricing: {
+    settlementCurrency: 'NGN',
+    usdToNgn: 1600,
+    fxBufferPct: 4,
+    markupUsd: Number.isFinite(MARKUP_USD) ? MARKUP_USD : 5,
+    freeTrialLimit: 1,
+    ratesFromUsd: { USD: 1, NGN: 1600, GBP: 0.79, EUR: 0.92, GHS: 15.5, KES: 129, ZAR: 18.2 },
+    prices: {
+      webStarter: 7,
+      webStandard: 25,
+      webPro: 85,
+      postgres: 10.5,
+      redis: 10,
+      blueprint: 15,
+      diskPerGb: 0.25,
+      sandbox: 5,
+      emailDomain: 4,
+      mailbox: 2.5,
+      storagePack10Gb: 3,
+    },
+  },
+  subscriptions: [],
+  payments: [],
+};
+
+function readPlatformStateSync() {
+  let state = null;
+  try {
+    if (fs.existsSync(PLATFORM_FILE)) {
+      state = JSON.parse(fs.readFileSync(PLATFORM_FILE, 'utf-8'));
+    }
+  } catch {}
+  const merged = {
+    ...DEFAULT_PLATFORM_STATE,
+    ...(state || {}),
+    resources: { ...DEFAULT_PLATFORM_STATE.resources, ...(state?.resources || {}) },
+    pricing: {
+      ...DEFAULT_PLATFORM_STATE.pricing,
+      ...(state?.pricing || {}),
+      prices: { ...DEFAULT_PLATFORM_STATE.pricing.prices, ...(state?.pricing?.prices || {}) },
+      ratesFromUsd: { ...DEFAULT_PLATFORM_STATE.pricing.ratesFromUsd, ...(state?.pricing?.ratesFromUsd || {}) },
+    },
+  };
+  if (ADMIN_EMAIL && ADMIN_PASSWORD_HASH) {
+    const idx = merged.users.findIndex((u) => u.email === ADMIN_EMAIL);
+    if (idx === -1) {
+      merged.users.unshift({
+        id: 'usr_admin',
+        email: ADMIN_EMAIL,
+        name: 'Admin',
+        role: 'admin',
+        passwordHash: ADMIN_PASSWORD_HASH,
+        createdAt: new Date().toISOString(),
+      });
+    } else {
+      merged.users[idx].role = 'admin';
+      merged.users[idx].passwordHash = ADMIN_PASSWORD_HASH;
+    }
+  }
+  return merged;
+}
+
+let platformStateCache = null;
+async function loadPlatformState() {
+  if (platformStateCache) return platformStateCache;
+  if (dbPool) {
+    try {
+      const r = await dbPool.query("SELECT value FROM iecloudbase_kv WHERE key = 'platform_state'");
+      if (r.rows?.[0]?.value) {
+        const dbVal = r.rows[0].value;
+        fs.writeFileSync(PLATFORM_FILE, JSON.stringify(dbVal, null, 2), 'utf-8');
+      }
+    } catch {}
+  }
+  platformStateCache = readPlatformStateSync();
+  return platformStateCache;
+}
+
+async function savePlatformState(state) {
+  platformStateCache = state;
+  try { fs.writeFileSync(PLATFORM_FILE, JSON.stringify(state, null, 2), 'utf-8'); } catch {}
+  if (dbPool) {
+    try {
+      await dbPool.query(
+        "INSERT INTO iecloudbase_kv (key, value, updated_at) VALUES ('platform_state', $1::jsonb, NOW()) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()",
+        [JSON.stringify(state)],
+      );
+    } catch {}
+  }
+}
+
+function hashPlatformPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  return `${salt}:${crypto.scryptSync(String(password), salt, 64).toString('hex')}`;
+}
+
+function verifyPlatformPassword(password, stored) {
+  if (!stored || !stored.includes(':')) return false;
+  const [salt, hex] = stored.split(':');
+  const actual = crypto.scryptSync(String(password), salt, 64);
+  const expected = Buffer.from(hex, 'hex');
+  return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+}
+
+async function getAuthUser(req) {
+  const token = String(req.headers['x-auth-token'] || '').trim();
+  if (!token) return null;
+  const state = await loadPlatformState();
+  const sess = state.sessions?.[token];
+  if (!sess || (sess.expiresAt && Date.now() > sess.expiresAt)) return null;
+  const user = state.users.find((u) => u.id === sess.userId);
+  return user || null;
+}
+
+async function requirePaidOrAdmin(req, res, { action, amountUsd }) {
+  const user = await getAuthUser(req);
+  if (!user) return { user: null, allowed: true, isAdmin: true }; // backward-compatible if called without auth token
+  if (user.role === 'admin') return { user, allowed: true, isAdmin: true };
+  if (!(amountUsd > 0)) return { user, allowed: true, isAdmin: false };
+  const ref = String(req.headers['x-payment-reference'] || '').trim();
+  if (!ref) {
+    sendJson(res, 402, { error: 'Payment required before provisioning', paymentRequired: true, action, amountUsd });
+    return { user, allowed: false, isAdmin: false };
+  }
+  const state = await loadPlatformState();
+  const pay = state.payments.find((p) => p.reference === ref && p.userId === user.id && p.status === 'success' && !p.consumed);
+  if (!pay) {
+    sendJson(res, 402, { error: 'Valid unconsumed Paystack payment reference is required', paymentRequired: true, action, amountUsd });
+    return { user, allowed: false, isAdmin: false };
+  }
+  pay.consumed = true;
+  pay.consumedAction = action;
+  await savePlatformState(state);
+  return { user, allowed: true, isAdmin: false, payment: pay };
+}
+
+async function recordResourceOwnership(kind, resourceId, user, { name = '', plan = 'starter', amountUsd = 0, paymentRef = '' } = {}) {
+  if (!user || !resourceId) return;
+  const state = await loadPlatformState();
+  if (!state.resources[kind]) state.resources[kind] = {};
+  state.resources[kind][resourceId] = user.id;
+  if (user.role !== 'admin' && amountUsd > 0) {
+    state.subscriptions.unshift({
+      id: 'sub_' + crypto.randomBytes(6).toString('hex'),
+      userId: user.id,
+      email: user.email,
+      resourceKind: kind,
+      resourceId,
+      resourceName: name || resourceId,
+      plan,
+      amountUsd,
+      paidUntil: Date.now() + 30 * 86400 * 1000,
+      status: 'active',
+      lastPaymentRef: paymentRef || null,
+      createdAt: new Date().toISOString(),
+    });
+  }
+  await savePlatformState(state);
+}
+
+async function runAutoSuspendSweep() {
+  const state = await loadPlatformState();
+  const graceMs = 3 * 86400 * 1000;
+  const now = Date.now();
+  let suspendedCount = 0;
+  for (const sub of state.subscriptions) {
+    if (sub.status !== 'active' || !sub.paidUntil || now <= sub.paidUntil + graceMs) continue;
+    try {
+      if (sub.resourceKind === 'services') {
+        await dokploy('/api/application.stop', { method: 'POST', body: JSON.stringify({ applicationId: sub.resourceId }) }).catch(() => {});
+      } else if (sub.resourceKind === 'postgres') {
+        await dokploy('/api/postgres.stop', { method: 'POST', body: JSON.stringify({ postgresId: sub.resourceId }) }).catch(() => {});
+      }
+    } catch {}
+    sub.status = 'suspended';
+    suspendedCount++;
+  }
+  if (suspendedCount > 0) await savePlatformState(state);
+  return suspendedCount;
+}
+setInterval(() => { runAutoSuspendSweep().catch(() => {}); }, 6 * 3600 * 1000).unref();
+
 const server = http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') {
     res.writeHead(204, {
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, PATCH, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Api-Key, X-User-Id',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Api-Key, X-User-Id, X-Auth-Token, X-Payment-Reference',
     });
     return res.end();
   }
@@ -721,7 +913,7 @@ const server = http.createServer(async (req, res) => {
           delete outHeaders['access-control-allow-headers'];
           outHeaders['Access-Control-Allow-Origin'] = '*';
           outHeaders['Access-Control-Allow-Methods'] = 'GET, POST, PUT, DELETE, PATCH, OPTIONS';
-          outHeaders['Access-Control-Allow-Headers'] = 'Content-Type, Authorization, X-Api-Key, X-User-Id';
+          outHeaders['Access-Control-Allow-Headers'] = 'Content-Type, Authorization, X-Api-Key, X-User-Id, X-Auth-Token, X-Payment-Reference';
           res.writeHead(proxyRes.statusCode || 200, outHeaders);
           proxyRes.pipe(res);
         }
@@ -736,6 +928,210 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && pathname === '/healthz') {
       return sendJson(res, 200, { status: 'ok', mode: API_BASE.includes('dev') ? 'test' : 'production', markupUsd: MARKUP_USD, database: dbPool ? 'postgres' : 'local-json' });
+    }
+
+    // --- Platform Authentication (Sign Up / Sign In / Admin Free Access) ---
+    if (req.method === 'POST' && pathname === '/auth/signup') {
+      const body = await readBody(req);
+      const email = String(body.email || '').trim().toLowerCase();
+      const name = String(body.name || '').trim() || email.split('@')[0];
+      const password = String(body.password || '');
+      if (!email || !email.includes('@')) return sendJson(res, 400, { error: 'Valid email is required' });
+      if (password.length < 6) return sendJson(res, 400, { error: 'Password must be at least 6 characters' });
+      const state = await loadPlatformState();
+      if (state.users.some((u) => u.email === email)) {
+        return sendJson(res, 409, { error: 'An account with this email already exists' });
+      }
+      const user = {
+        id: 'usr_' + crypto.randomBytes(6).toString('hex'),
+        email,
+        name,
+        role: 'user',
+        passwordHash: hashPlatformPassword(password),
+        createdAt: new Date().toISOString(),
+      };
+      state.users.push(user);
+      const token = crypto.randomBytes(24).toString('hex');
+      state.sessions[token] = { userId: user.id, email: user.email, role: user.role, expiresAt: Date.now() + 30 * 86400 * 1000 };
+      await savePlatformState(state);
+      return sendJson(res, 201, { token, user: { id: user.id, email: user.email, name: user.name, role: user.role } });
+    }
+
+    if (req.method === 'POST' && pathname === '/auth/login') {
+      const body = await readBody(req);
+      const email = String(body.email || '').trim().toLowerCase();
+      const password = String(body.password || '');
+      if (!email || !password) return sendJson(res, 400, { error: 'Email and password are required' });
+      const state = await loadPlatformState();
+      const user = state.users.find((u) => u.email === email);
+      if (!user || !verifyPlatformPassword(password, user.passwordHash)) {
+        return sendJson(res, 401, { error: 'Invalid email or password' });
+      }
+      const token = crypto.randomBytes(24).toString('hex');
+      state.sessions[token] = { userId: user.id, email: user.email, role: user.role, expiresAt: Date.now() + 30 * 86400 * 1000 };
+      await savePlatformState(state);
+      return sendJson(res, 200, { token, user: { id: user.id, email: user.email, name: user.name, role: user.role } });
+    }
+
+    if (req.method === 'GET' && pathname === '/auth/me') {
+      const user = await getAuthUser(req);
+      if (!user) return sendJson(res, 401, { error: 'Not authenticated' });
+      return sendJson(res, 200, { user: { id: user.id, email: user.email, name: user.name, role: user.role } });
+    }
+
+    if (req.method === 'POST' && pathname === '/auth/logout') {
+      const token = String(req.headers['x-auth-token'] || '').trim();
+      if (token) {
+        const state = await loadPlatformState();
+        delete state.sessions[token];
+        await savePlatformState(state);
+      }
+      return sendJson(res, 200, { ok: true });
+    }
+
+    // --- Billing, Paystack Checkout, Dynamic Pricing & Auto-Suspend ---
+    if (req.method === 'GET' && pathname === '/billing/config') {
+      const state = await loadPlatformState();
+      return sendJson(res, 200, {
+        publicKey: PAYSTACK_PUBLIC_KEY,
+        pricing: state.pricing,
+        supportedCurrencies: Object.keys(state.pricing.ratesFromUsd || { USD: 1, NGN: 1600 }),
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/billing/initialize') {
+      const user = await getAuthUser(req);
+      if (!user) return sendJson(res, 401, { error: 'Sign in required' });
+      if (!PAYSTACK_SECRET_KEY) return sendJson(res, 500, { error: 'PAYSTACK_SECRET_KEY is not configured on the server' });
+      const body = await readBody(req);
+      const state = await loadPlatformState();
+      const amountUsd = Math.max(0.5, Number(body.amountUsd || 0));
+      const settlement = (state.pricing.settlementCurrency || 'NGN').toUpperCase();
+      const bufferMult = 1 + (Number(state.pricing.fxBufferPct || 0) / 100);
+      const amountMajor = settlement === 'USD'
+        ? Number((amountUsd).toFixed(2))
+        : Math.ceil(amountUsd * bufferMult * Number(state.pricing.usdToNgn || 1600));
+      const amountSubunits = Math.round(amountMajor * 100);
+      const reference = `IEC_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
+      const psRes = await fetch('https://api.paystack.co/transaction/initialize', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${PAYSTACK_SECRET_KEY}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          email: user.email,
+          amount: amountSubunits,
+          currency: settlement,
+          reference,
+          metadata: {
+            userId: user.id,
+            action: body.action || 'service',
+            description: body.description || 'ieCloudbase Service',
+            amountUsd,
+          },
+        }),
+      });
+      const psData = await psRes.json().catch(() => ({}));
+      if (!psRes.ok || !psData?.status) {
+        return sendJson(res, 400, { error: psData?.message || 'Paystack initialization failed' });
+      }
+      return sendJson(res, 200, {
+        reference,
+        authorization_url: psData.data.authorization_url,
+        access_code: psData.data.access_code,
+        amountUsd,
+        amountCharged: amountMajor,
+        currencyCharged: settlement,
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/billing/verify') {
+      const user = await getAuthUser(req);
+      if (!user) return sendJson(res, 401, { error: 'Sign in required' });
+      const body = await readBody(req);
+      const reference = String(body.reference || '').trim();
+      if (!reference) return sendJson(res, 400, { error: 'reference is required' });
+      const vr = await fetch(`https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`, {
+        headers: { Authorization: `Bearer ${PAYSTACK_SECRET_KEY}` },
+      });
+      const vd = await vr.json().catch(() => ({}));
+      if (!vr.ok || vd?.data?.status !== 'success') {
+        return sendJson(res, 402, { error: vd?.data?.gateway_response || vd?.message || 'Paystack verification failed' });
+      }
+      const state = await loadPlatformState();
+      let pay = state.payments.find((p) => p.reference === reference);
+      if (!pay) {
+        const meta = vd.data.metadata || {};
+        pay = {
+          id: 'pay_' + crypto.randomBytes(6).toString('hex'),
+          reference,
+          userId: user.id,
+          email: user.email,
+          action: body.action || meta.action || 'service',
+          description: body.description || meta.description || 'ieCloudbase Charge',
+          amountUsd: Number(body.amountUsd || meta.amountUsd || 0),
+          currencyCharged: vd.data.currency || 'NGN',
+          amountCharged: Number(vd.data.amount || 0) / 100,
+          status: 'success',
+          consumed: false,
+          createdAt: new Date().toISOString(),
+        };
+        state.payments.unshift(pay);
+        if (state.payments.length > 500) state.payments = state.payments.slice(0, 500);
+        await savePlatformState(state);
+      }
+      return sendJson(res, 200, { verified: true, reference, payment: pay });
+    }
+
+    if (req.method === 'GET' && pathname === '/billing/overview') {
+      const user = await getAuthUser(req);
+      if (!user) return sendJson(res, 401, { error: 'Sign in required' });
+      const state = await loadPlatformState();
+      if (user.role === 'admin') {
+        const activeSubs = state.subscriptions.filter((s) => s.status === 'active');
+        const mrrUsd = activeSubs.reduce((sum, s) => sum + Number(s.amountUsd || 0), 0);
+        const totalRevenueUsd = state.payments.filter((p) => p.status === 'success').reduce((sum, p) => sum + Number(p.amountUsd || 0), 0);
+        return sendJson(res, 200, {
+          role: 'admin',
+          mrrUsd: Number(mrrUsd.toFixed(2)),
+          totalRevenueUsd: Number(totalRevenueUsd.toFixed(2)),
+          userCount: state.users.length,
+          payments: state.payments,
+          subscriptions: state.subscriptions,
+          pricing: state.pricing,
+        });
+      }
+      return sendJson(res, 200, {
+        role: 'user',
+        payments: state.payments.filter((p) => p.userId === user.id),
+        subscriptions: state.subscriptions.filter((s) => s.userId === user.id),
+        pricing: state.pricing,
+      });
+    }
+
+    if (req.method === 'PUT' && pathname === '/billing/pricing') {
+      const user = await getAuthUser(req);
+      if (!user || user.role !== 'admin') return sendJson(res, 403, { error: 'Admin access required' });
+      const body = await readBody(req);
+      const state = await loadPlatformState();
+      if (body.usdToNgn !== undefined) state.pricing.usdToNgn = Math.max(100, Number(body.usdToNgn) || 1600);
+      if (body.fxBufferPct !== undefined) state.pricing.fxBufferPct = Math.max(0, Math.min(25, Number(body.fxBufferPct) || 0));
+      if (body.markupUsd !== undefined) state.pricing.markupUsd = Math.max(0, Number(body.markupUsd) || 5);
+      if (body.settlementCurrency) state.pricing.settlementCurrency = String(body.settlementCurrency).toUpperCase();
+      if (body.prices && typeof body.prices === 'object') {
+        state.pricing.prices = { ...state.pricing.prices, ...body.prices };
+      }
+      if (state.pricing.ratesFromUsd) state.pricing.ratesFromUsd.NGN = state.pricing.usdToNgn;
+      await savePlatformState(state);
+      return sendJson(res, 200, { saved: true, pricing: state.pricing });
+    }
+
+    if (req.method === 'POST' && pathname === '/billing/autosuspend') {
+      const user = await getAuthUser(req);
+      if (!user || user.role !== 'admin') return sendJson(res, 403, { error: 'Admin access required' });
+      const suspendedCount = await runAutoSuspendSweep();
+      return sendJson(res, 200, { ok: true, suspendedCount });
     }
 
     // Search domain availability + apply markup
@@ -800,15 +1196,23 @@ const server = http.createServer(async (req, res) => {
       const items = Array.isArray(body.items) ? body.items : [];
       if (items.length === 0) return sendJson(res, 400, { error: 'Your cart is empty' });
 
-      const gateway = (process.env.PAYMENT_GATEWAY || 'sandbox').toLowerCase();
-      // Optional live payment gateway verification when configured in .env
-      if (gateway === 'paystack' && process.env.PAYSTACK_SECRET_KEY && body.paymentReference) {
-        const vr = await fetch(`https://api.paystack.co/transaction/verify/${encodeURIComponent(body.paymentReference)}`, {
-          headers: { Authorization: `Bearer ${process.env.PAYSTACK_SECRET_KEY}` },
-        });
-        const vd = await vr.json().catch(() => ({}));
-        if (!vr.ok || vd?.data?.status !== 'success') {
-          return sendJson(res, 402, { error: 'Payment verification failed with Paystack' });
+      const authUser = await getAuthUser(req);
+      const isNonAdmin = Boolean(authUser && authUser.role !== 'admin');
+      const gateway = (process.env.PAYMENT_GATEWAY || (PAYSTACK_SECRET_KEY ? 'paystack' : 'sandbox')).toLowerCase();
+      // Live payment gateway verification for non-admin users (or when gateway=paystack + reference provided)
+      if ((isNonAdmin || gateway === 'paystack') && PAYSTACK_SECRET_KEY) {
+        const payRef = body.paymentReference || String(req.headers['x-payment-reference'] || '').trim();
+        if (!payRef && isNonAdmin) {
+          return sendJson(res, 402, { error: 'Paystack payment is required for domain checkout', paymentRequired: true, action: 'domain_checkout', amountUsd: Number(body.totalUsd || 15) });
+        }
+        if (payRef) {
+          const vr = await fetch(`https://api.paystack.co/transaction/verify/${encodeURIComponent(payRef)}`, {
+            headers: { Authorization: `Bearer ${PAYSTACK_SECRET_KEY}` },
+          });
+          const vd = await vr.json().catch(() => ({}));
+          if (!vr.ok || vd?.data?.status !== 'success') {
+            return sendJson(res, 402, { error: 'Payment verification failed with Paystack' });
+          }
         }
       } else if (gateway === 'stripe' && process.env.STRIPE_SECRET_KEY && body.paymentIntentId) {
         const vr = await fetch(`https://api.stripe.com/v1/payment_intents/${encodeURIComponent(body.paymentIntentId)}`, {
@@ -1132,6 +1536,9 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'POST' && pathname === '/mail/domains') {
+      const state = await loadPlatformState();
+      const gate = await requirePaidOrAdmin(req, res, { action: 'email_domain', amountUsd: state.pricing.prices.emailDomain });
+      if (!gate.allowed) return;
       const body = await readBody(req);
       const domain = (body.domain || '').trim().toLowerCase();
       if (!domain || !domain.includes('.')) return sendJson(res, 400, { error: 'Valid domain name is required' });
@@ -1145,6 +1552,7 @@ const server = http.createServer(async (req, res) => {
         domainId = createResp[0]?.[1]?.created?.d1?.id;
         if (!domainId) throw new Error('Failed to create domain in Stalwart');
       }
+      await recordResourceOwnership('emailDomains', domain, gate.user, { name: domain, plan: 'email-domain', amountUsd: state.pricing.prices.emailDomain, paymentRef: gate.payment?.reference });
       return sendJson(res, 201, { created: true, id: domainId, domain });
     }
 
@@ -2336,10 +2744,20 @@ const server = http.createServer(async (req, res) => {
           createdAt: proj.createdAt || null,
         });
       }
+      const authUser = await getAuthUser(req);
+      if (authUser && authUser.role !== 'admin') {
+        const pState = await loadPlatformState();
+        const ownedProjIds = pState.resources?.projects || {};
+        const ownedSvcIds = pState.resources?.services || {};
+        const filteredServices = services.filter((s) => ownedSvcIds[s.id] === authUser.id);
+        const filteredProjects = projects.filter((p) => ownedProjIds[p.id] === authUser.id);
+        return sendJson(res, 200, { projects: filteredProjects, services: filteredServices });
+      }
       return sendJson(res, 200, { projects, services });
     }
 
     if (req.method === 'POST' && pathname === '/paas/projects') {
+      const authUser = await getAuthUser(req);
       const body = await readBody(req);
       const name = (body.name || '').trim();
       if (!name) return sendJson(res, 400, { error: 'Project name is required' });
@@ -2347,6 +2765,9 @@ const server = http.createServer(async (req, res) => {
         method: 'POST',
         body: JSON.stringify({ name, description: (body.description || '').trim() }),
       });
+      if (authUser && created?.project?.projectId) {
+        await recordResourceOwnership('projects', created.project.projectId, authUser, { name });
+      }
       return sendJson(res, 201, { project: created });
     }
 
@@ -2379,6 +2800,9 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'POST' && pathname === '/paas/postgres') {
+      const pState = await loadPlatformState();
+      const gate = await requirePaidOrAdmin(req, res, { action: 'postgres', amountUsd: pState.pricing.prices.postgres });
+      if (!gate.allowed) return;
       const body = await readBody(req);
       const rawName = (body.name || '').trim();
       const safeSlug = rawName.toLowerCase().replace(/[^a-z0-9-]/g, '');
@@ -2406,10 +2830,14 @@ const server = http.createServer(async (req, res) => {
         }),
       });
       await dokploy('/api/postgres.deploy', { method: 'POST', body: JSON.stringify({ postgresId: pg.postgresId }) });
+      await recordResourceOwnership('services', pg.postgresId, gate.user, { name: rawName, plan: 'postgres', amountUsd: pState.pricing.prices.postgres, paymentRef: gate.payment?.reference });
       return sendJson(res, 201, { postgres: pg });
     }
 
     if (req.method === 'POST' && pathname === '/paas/redis') {
+      const pState = await loadPlatformState();
+      const gate = await requirePaidOrAdmin(req, res, { action: 'redis', amountUsd: pState.pricing.prices.redis });
+      if (!gate.allowed) return;
       const body = await readBody(req);
       const rawName = (body.name || '').trim();
       const safeSlug = rawName.toLowerCase().replace(/[^a-z0-9-]/g, '');
@@ -2430,6 +2858,7 @@ const server = http.createServer(async (req, res) => {
         }),
       });
       await dokploy('/api/redis.deploy', { method: 'POST', body: JSON.stringify({ redisId: rd.redisId }) });
+      await recordResourceOwnership('services', rd.redisId, gate.user, { name: rawName, plan: 'redis', amountUsd: pState.pricing.prices.redis, paymentRef: gate.payment?.reference });
       return sendJson(res, 201, { redis: rd });
     }
 
@@ -2648,6 +3077,9 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'POST' && pathname === '/paas/blueprints/deploy') {
+      const pState = await loadPlatformState();
+      const gate = await requirePaidOrAdmin(req, res, { action: 'blueprint', amountUsd: pState.pricing.prices.blueprint });
+      if (!gate.allowed) return;
       const body = await readBody(req);
       const rawName = (body.name || '').trim();
       const safeSlug = rawName.toLowerCase().replace(/[^a-z0-9-]/g, '');
@@ -2936,6 +3368,7 @@ const server = http.createServer(async (req, res) => {
             method: 'POST',
             body: JSON.stringify({ applicationId }),
           });
+          await recordResourceOwnership('services', applicationId, gate.user, { name: svcName, plan: 'blueprint', amountUsd: idx === 0 ? pState.pricing.prices.blueprint : 0, paymentRef: gate.payment?.reference });
           createdResources.push({
             kind: 'web',
             type: svc.type || 'web',
@@ -3667,7 +4100,18 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'POST' && pathname === '/paas/static-sites') {
+      const pState = await loadPlatformState();
       const body = await readBody(req);
+      const planKey = String(body.plan || 'starter').toLowerCase();
+      const planAmount = planKey === 'free'
+        ? 0
+        : planKey === 'pro'
+          ? pState.pricing.prices.webPro
+          : planKey === 'standard'
+            ? pState.pricing.prices.webStandard
+            : pState.pricing.prices.webStarter;
+      const gate = await requirePaidOrAdmin(req, res, { action: `web_${planKey}`, amountUsd: planAmount });
+      if (!gate.allowed) return;
       const rawName = (body.name || '').trim();
       const safeSlug = rawName.toLowerCase().replace(/[^a-z0-9-]/g, '');
       if (!safeSlug) return sendJson(res, 400, { error: 'Valid static site name is required' });
@@ -3782,10 +4226,34 @@ const server = http.createServer(async (req, res) => {
         }),
       });
 
+      // Enforce hard Docker CPU/RAM limits per plan for non-admin users
+      if (gate.user && !gate.isAdmin) {
+        const planLimits = {
+          free: { memoryLimit: String(512 * 1024 * 1024), cpuLimit: String(Math.round(0.1 * 1e9)) },
+          starter: { memoryLimit: String(512 * 1024 * 1024), cpuLimit: String(Math.round(0.5 * 1e9)) },
+          standard: { memoryLimit: String(2048 * 1024 * 1024), cpuLimit: String(Math.round(1.0 * 1e9)) },
+          pro: { memoryLimit: String(4096 * 1024 * 1024), cpuLimit: String(Math.round(2.0 * 1e9)) },
+        };
+        const lim = planLimits[planKey] || planLimits.starter;
+        try {
+          await dokploy('/api/application.update', {
+            method: 'POST',
+            body: JSON.stringify({ applicationId, memoryLimit: lim.memoryLimit, cpuLimit: lim.cpuLimit }),
+          });
+        } catch {}
+      }
+
       // 7. Trigger deployment
       await dokploy('/api/application.deploy', {
         method: 'POST',
         body: JSON.stringify({ applicationId }),
+      });
+
+      await recordResourceOwnership('services', applicationId, gate.user, {
+        name: rawName,
+        plan: planKey,
+        amountUsd: planAmount,
+        paymentRef: gate.payment?.reference,
       });
 
       return sendJson(res, 201, {

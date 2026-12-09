@@ -6,6 +6,7 @@
   <link rel="icon" type="image/png" href="https://raw.githubusercontent.com/ieenterprises/logo/main/Company%20Logo%203.png" />
   <link rel="apple-touch-icon" href="https://raw.githubusercontent.com/ieenterprises/logo/main/Company%20Logo%203.png" />
   <title>ieCloudbase — Cloud Platform</title>
+  <script src="https://js.paystack.co/v1/inline.js" defer></script>
   <script>
     (function () {
       var h = (window.location.hostname || '').toLowerCase();
@@ -2249,6 +2250,10 @@
           <span>API Keys</span>
           <span class="nav-pill" id="nav-keys-count">0</span>
         </li>
+        <li class="nav-item" data-view="billing" title="Billing &amp; Revenue">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+          <span>Billing &amp; Revenue</span>
+        </li>
       </ul>
     </div>
 
@@ -2266,6 +2271,19 @@
         <script>if(document.documentElement.classList.contains('standalone-mail-mode')){document.getElementById('topbar-page-title').textContent='Mail';document.getElementById('topbar-brand-logo').style.display='inline-block';}</script>
       </div>
       <div class="topbar-spacer"></div>
+      <div id="platform-topbar-controls" style="display:none; align-items:center; gap:8px; margin-right:10px;">
+        <select id="platform-currency-select" class="select" style="width:auto; font-size:11.5px; padding:4px 8px;" title="Display currency">
+          <option value="USD">USD ($)</option>
+          <option value="NGN">NGN (₦)</option>
+          <option value="GBP">GBP (£)</option>
+          <option value="EUR">EUR (€)</option>
+          <option value="GHS">GHS (₵)</option>
+          <option value="KES">KES (KSh)</option>
+          <option value="ZAR">ZAR (R)</option>
+        </select>
+        <span id="platform-user-pill" style="font-size:12px; font-weight:600; color:var(--text-primary); background:#f1f5f9; border:1px solid var(--border); padding:4px 10px; border-radius:999px;"></span>
+        <button type="button" class="btn btn-secondary btn-sm" id="platform-logout-btn">Sign Out</button>
+      </div>
       <span id="status">Connected</span>
     </header>
 
@@ -5604,6 +5622,116 @@ YOUR_HOSTNAME</pre>
         </div>
       </div>
     </section>
+
+    <!-- VIEW 9: BILLING, SUBSCRIPTIONS & ADMIN REVENUE -->
+    <section id="view-billing" class="view-container">
+      <div class="page-body">
+        <div class="page-header" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+          <div>
+            <h1 style="margin:0; font-size:22px;">Billing, Subscriptions &amp; Pricing</h1>
+            <p style="margin:4px 0 0; font-size:13px; color:var(--text-secondary);">Paystack-powered billing, multi-currency display, and automated subscription governance.</p>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="billing-refresh-btn">Refresh</button>
+        </div>
+
+        <div id="billing-admin-kpis" style="display:none; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:12px; margin-bottom:16px;">
+          <div class="dom-card"><div style="font-size:11.5px; color:var(--text-muted); font-weight:600;">MONTHLY RECURRING REVENUE</div><div id="bill-kpi-mrr" style="font-size:22px; font-weight:800; margin-top:4px;">$0.00</div></div>
+          <div class="dom-card"><div style="font-size:11.5px; color:var(--text-muted); font-weight:600;">TOTAL REVENUE (USD)</div><div id="bill-kpi-rev" style="font-size:22px; font-weight:800; margin-top:4px;">$0.00</div></div>
+          <div class="dom-card"><div style="font-size:11.5px; color:var(--text-muted); font-weight:600;">ACTIVE SUBSCRIPTIONS</div><div id="bill-kpi-subs" style="font-size:22px; font-weight:800; margin-top:4px;">0</div></div>
+          <div class="dom-card"><div style="font-size:11.5px; color:var(--text-muted); font-weight:600;">REGISTERED USERS</div><div id="bill-kpi-users" style="font-size:22px; font-weight:800; margin-top:4px;">0</div></div>
+        </div>
+
+        <div id="billing-admin-pricing-card" class="dom-card" style="display:none; margin-bottom:16px;">
+          <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+            <div>
+              <h3 style="margin:0; font-size:15px;">Admin Pricing, FX Shield &amp; Auto-Suspend Controls</h3>
+              <p style="margin:3px 0 0; font-size:12px; color:var(--text-secondary);">Admin accounts bypass all charges. Non-admin users are billed in USD + FX buffer via Paystack.</p>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="billing-autosuspend-btn">Run Auto-Suspend Check</button>
+          </div>
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:10px; margin-bottom:12px;">
+            <div><label style="font-size:11.5px; font-weight:600;">USD → NGN Rate</label><input type="number" class="input" id="bp-fx-ngn" style="margin-bottom:0;" /></div>
+            <div><label style="font-size:11.5px; font-weight:600;">FX Buffer (%)</label><input type="number" step="0.5" class="input" id="bp-fx-buf" style="margin-bottom:0;" /></div>
+            <div><label style="font-size:11.5px; font-weight:600;">Domain Markup ($)</label><input type="number" step="0.5" class="input" id="bp-markup" style="margin-bottom:0;" /></div>
+            <div><label style="font-size:11.5px; font-weight:600;">Web Starter ($)</label><input type="number" step="0.5" class="input" id="bp-web-starter" style="margin-bottom:0;" /></div>
+            <div><label style="font-size:11.5px; font-weight:600;">Web Standard ($)</label><input type="number" step="0.5" class="input" id="bp-web-standard" style="margin-bottom:0;" /></div>
+            <div><label style="font-size:11.5px; font-weight:600;">Web Pro ($)</label><input type="number" step="0.5" class="input" id="bp-web-pro" style="margin-bottom:0;" /></div>
+            <div><label style="font-size:11.5px; font-weight:600;">Postgres ($)</label><input type="number" step="0.5" class="input" id="bp-postgres" style="margin-bottom:0;" /></div>
+            <div><label style="font-size:11.5px; font-weight:600;">Redis ($)</label><input type="number" step="0.5" class="input" id="bp-redis" style="margin-bottom:0;" /></div>
+            <div><label style="font-size:11.5px; font-weight:600;">Blueprint ($)</label><input type="number" step="0.5" class="input" id="bp-blueprint" style="margin-bottom:0;" /></div>
+            <div><label style="font-size:11.5px; font-weight:600;">Sandbox ($)</label><input type="number" step="0.5" class="input" id="bp-sandbox" style="margin-bottom:0;" /></div>
+            <div><label style="font-size:11.5px; font-weight:600;">Email Domain ($)</label><input type="number" step="0.5" class="input" id="bp-email-dom" style="margin-bottom:0;" /></div>
+            <div><label style="font-size:11.5px; font-weight:600;">Disk / GB ($)</label><input type="number" step="0.05" class="input" id="bp-disk-gb" style="margin-bottom:0;" /></div>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="billing-save-pricing-btn">Save Pricing &amp; FX Settings</button>
+        </div>
+
+        <div class="dom-card" style="margin-bottom:16px;">
+          <h3 style="margin:0 0 10px; font-size:15px;">Active Subscriptions</h3>
+          <div id="billing-subs-list" style="font-size:13px; color:var(--text-secondary);">Loading subscriptions...</div>
+        </div>
+
+        <div class="dom-card">
+          <h3 style="margin:0 0 10px; font-size:15px;">Paystack Payment History</h3>
+          <div id="billing-payments-list" style="font-size:13px; color:var(--text-secondary);">Loading payments...</div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- PLATFORM AUTHENTICATION GATE (hidden in standalone-mail-mode or when signed in) -->
+  <div id="platform-auth-screen" style="display:none; position:fixed; inset:0; z-index:2500; background:linear-gradient(135deg, #f8fafc 0%, #e2e8f0 100%); align-items:center; justify-content:center; padding:20px;">
+    <div style="width:420px; max-width:95vw; background:#ffffff; border:1px solid var(--border); border-radius:14px; box-shadow:0 24px 60px rgba(15,23,42,0.14); padding:28px;">
+      <div style="display:flex; align-items:center; gap:12px; margin-bottom:16px;">
+        <img src="https://raw.githubusercontent.com/ieenterprises/logo/main/Company%20Logo%203.png" alt="ieCloudbase" style="width:42px; height:42px; border-radius:50%; object-fit:contain; border:1px solid var(--border);" />
+        <div>
+          <h2 style="margin:0; font-size:19px; font-weight:800; color:var(--text-primary);">ieCloudbase Cloud</h2>
+          <p id="pauth-sub" style="margin:2px 0 0; font-size:12.5px; color:var(--text-secondary);">Sign in to your private cloud workspace</p>
+        </div>
+      </div>
+      <div style="display:flex; background:#f1f5f9; border-radius:8px; padding:3px; margin-bottom:16px;">
+        <button type="button" class="seg-btn active" id="pauth-tab-signin" style="flex:1;">Sign In</button>
+        <button type="button" class="seg-btn" id="pauth-tab-signup" style="flex:1;">Create Account</button>
+      </div>
+      <div id="pauth-name-wrap" style="display:none; margin-bottom:12px;">
+        <label style="font-size:12px; font-weight:600; display:block; margin-bottom:4px;">Full Name</label>
+        <input type="text" class="input" id="pauth-name" placeholder="Your name or business" style="margin-bottom:0;" />
+      </div>
+      <div style="margin-bottom:12px;">
+        <label style="font-size:12px; font-weight:600; display:block; margin-bottom:4px;">Email Address</label>
+        <input type="email" class="input" id="pauth-email" placeholder="you@example.com" style="margin-bottom:0;" />
+      </div>
+      <div style="margin-bottom:14px;">
+        <label style="font-size:12px; font-weight:600; display:block; margin-bottom:4px;">Password</label>
+        <input type="password" class="input" id="pauth-password" placeholder="Enter password" style="margin-bottom:0;" />
+      </div>
+      <div id="pauth-err" style="display:none; font-size:12px; color:#dc2626; margin-bottom:10px;"></div>
+      <button type="button" class="btn btn-primary" id="pauth-submit-btn" style="width:100%;">Sign In</button>
+    </div>
+  </div>
+
+  <!-- PAYSTACK CHECKOUT MODAL -->
+  <div class="drawer-backdrop" id="paystack-checkout-modal" style="align-items:center; justify-content:center; z-index:2600;">
+    <div style="background:#ffffff; border:1px solid var(--border); border-radius:14px; width:440px; max-width:94vw; box-shadow:0 24px 60px rgba(15,23,42,0.22); overflow:hidden;">
+      <div style="padding:18px 22px; border-bottom:1px solid #f1f5f9; display:flex; align-items:center; justify-content:space-between;">
+        <h2 style="margin:0; font-size:17px; font-weight:700;">Complete Payment via Paystack</h2>
+        <button type="button" class="icon-btn" id="ps-modal-close">✕</button>
+      </div>
+      <div style="padding:18px 22px; display:flex; flex-direction:column; gap:12px;">
+        <div style="background:#f8fafc; border:1px solid var(--border); border-radius:8px; padding:12px;">
+          <div style="font-size:11.5px; color:var(--text-muted); font-weight:700; text-transform:uppercase;">Service / Resource</div>
+          <div id="ps-item-desc" style="font-size:14px; font-weight:700; color:var(--text-primary); margin-top:4px;"></div>
+          <div id="ps-price-usd" style="font-size:13px; color:var(--text-secondary); margin-top:4px;"></div>
+          <div id="ps-price-local" style="font-size:13px; font-weight:700; color:#0f766e; margin-top:4px;"></div>
+        </div>
+        <p style="margin:0; font-size:12px; color:var(--text-secondary);">International cards (Visa/Mastercard) are accepted worldwide. Your resource provisions automatically as soon as Paystack confirms payment.</p>
+        <div id="ps-modal-err" style="display:none; font-size:12px; color:#dc2626;"></div>
+      </div>
+      <div style="padding:12px 22px 18px; border-top:1px solid #f1f5f9; display:flex; justify-content:flex-end; gap:8px;">
+        <button type="button" class="btn btn-secondary" id="ps-modal-cancel">Cancel</button>
+        <button type="button" class="btn btn-primary" id="ps-pay-now-btn">Pay with Paystack</button>
+      </div>
+    </div>
   </div>
 
   <!-- Slide-over Create Sandbox Drawer -->
