@@ -686,7 +686,28 @@ async function createSandboxFromOptions(options, meta = null) {
   setStatus('Creating sandbox...');
   appendOutput('Creating sandbox...', 'info');
   const t0 = performance.now();
-  const sb = await getClient().createSandbox(options);
+  let sb;
+  try {
+    sb = await getClient().createSandbox(options);
+  } catch (err) {
+    const status = err?.response?.status || err?.status;
+    if (status === 402 || String(err?.message || '').includes('402')) {
+      const amountUsd = Number(platformBillingConfig?.pricing?.prices?.sandbox ?? 5);
+      const ref = await promptPaystackPayment({
+        action: 'sandbox',
+        amountUsd,
+        description: 'ieCloudbase — Cloud Sandbox Pass',
+      });
+      window._pendingSandboxPayRef = ref;
+      try {
+        sb = await getClient().createSandbox(options);
+      } finally {
+        window._pendingSandboxPayRef = null;
+      }
+    } else {
+      throw err;
+    }
+  }
   const elapsed = ((performance.now() - t0) / 1000).toFixed(2);
 
   if (meta) {
@@ -1454,26 +1475,44 @@ const DEFAULT_ROUTES = [
   { domain: 'app2.iecloudbase.com', type: 'subdomain', target: 'localhost:3002' },
 ];
 
+function getRoutesStorageKey() {
+  if (platformCurrentUser && platformCurrentUser.role !== 'admin') {
+    return `iesandbox-routes-v2:${platformCurrentUser.id}`;
+  }
+  return 'iesandbox-routes-v2';
+}
+
+function loadDomainRoutesForUser() {
+  const isNonAdmin = Boolean(platformCurrentUser && platformCurrentUser.role !== 'admin');
+  const saved = JSON.parse(localStorage.getItem(getRoutesStorageKey()) || 'null');
+  domainRoutes = saved || (isNonAdmin ? [] : DEFAULT_ROUTES);
+  if (isNonAdmin) {
+    domainRoutes = domainRoutes.filter((r) => r.type !== 'system');
+  }
+}
+
 let domainRoutes = JSON.parse(localStorage.getItem('iesandbox-routes-v2') || 'null') || DEFAULT_ROUTES;
 let domainDrawerMode = 'subdomain';
 
 function saveDomainRoutes() {
-  localStorage.setItem('iesandbox-routes-v2', JSON.stringify(domainRoutes));
+  localStorage.setItem(getRoutesStorageKey(), JSON.stringify(domainRoutes));
   navDomainsCount.textContent = domainRoutes.length;
 }
 
 function renderDomainsTable() {
-  navDomainsCount.textContent = domainRoutes.length;
+  const isNonAdmin = Boolean(platformCurrentUser && platformCurrentUser.role !== 'admin');
+  const visibleRoutes = isNonAdmin ? domainRoutes.filter((r) => r.type !== 'system') : domainRoutes;
+  navDomainsCount.textContent = visibleRoutes.length;
   const q = domainsSearchInput.value.trim().toLowerCase();
   const typeFilter = domainsTypeFilter.value;
 
-  const filtered = domainRoutes.filter((r) => {
+  const filtered = visibleRoutes.filter((r) => {
     if (typeFilter !== 'all' && r.type !== typeFilter) return false;
     if (q && !r.domain.toLowerCase().includes(q) && !r.target.toLowerCase().includes(q)) return false;
     return true;
   });
 
-  domainsCountLabel.textContent = `${filtered.length} of ${domainRoutes.length} route(s)`;
+  domainsCountLabel.textContent = `${filtered.length} of ${visibleRoutes.length} route(s)`;
 
   if (filtered.length === 0) {
     domainsTbody.innerHTML = `<tr><td colspan="5"><div class="empty-box"><h3>No matching routes</h3><p>Add a subdomain or custom domain route.</p></div></td></tr>`;
@@ -1690,10 +1729,10 @@ $('#reseller-open-cart-btn')?.addEventListener('click', () => {
   }
 });
 
-let platformAuthToken = localStorage.getItem('iecloudbase-auth-token') || '';
-let platformCurrentUser = null;
-let platformBillingConfig = { publicKey: '', pricing: { settlementCurrency: 'NGN', usdToNgn: 1600, fxBufferPct: 4, ratesFromUsd: { USD: 1, NGN: 1600, GBP: 0.79, EUR: 0.92, GHS: 15.5, KES: 129, ZAR: 18.2 }, prices: {} } };
-let platformDisplayCurrency = localStorage.getItem('iecloudbase-display-currency') || 'USD';
+var platformAuthToken = localStorage.getItem('iecloudbase-auth-token') || '';
+var platformCurrentUser = null;
+var platformBillingConfig = { publicKey: '', pricing: { settlementCurrency: 'NGN', usdToNgn: 1600, fxBufferPct: 4, ratesFromUsd: { USD: 1, NGN: 1600, GBP: 0.79, EUR: 0.92, GHS: 15.5, KES: 129, ZAR: 18.2 }, prices: {} } };
+var platformDisplayCurrency = localStorage.getItem('iecloudbase-display-currency') || 'USD';
 
 function formatLocalMoney(usdAmount) {
   const cur = platformDisplayCurrency || 'USD';
@@ -1859,8 +1898,28 @@ async function loadBillingOverview() {
     const subs = data.subscriptions || [];
     if (subsBox) {
       subsBox.innerHTML = subs.length
-        ? subs.map((s) => `<div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #f1f5f9;"><div><strong>${s.resourceName}</strong> (${s.plan}) · <span style="color:var(--text-muted);">${s.email}</span></div><div><strong>$${Number(s.amountUsd || 0).toFixed(2)}</strong> (${formatLocalMoney(s.amountUsd)}) · <span class="badge ${s.status === 'active' ? 'badge-running' : 'badge-stopped'}">${s.status}</span> · Paid until ${new Date(s.paidUntil).toLocaleDateString()}</div></div>`).join('')
+        ? subs.map((s) => `<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 0;border-bottom:1px solid #f1f5f9;"><div><strong>${s.resourceName}</strong> (${s.plan}) · <span style="color:var(--text-muted);">${s.email}</span></div><div style="display:flex;align-items:center;gap:8px;"><span><strong>$${Number(s.amountUsd || 0).toFixed(2)}</strong> (${formatLocalMoney(s.amountUsd)}) · <span class="badge ${s.status === 'active' ? 'badge-running' : 'badge-stopped'}">${s.status}</span> · Paid until ${new Date(s.paidUntil).toLocaleDateString()}</span><button type="button" class="btn btn-danger-ghost btn-sm cancel-sub-btn" data-sub-id="${s.id}" style="padding:3px 9px;font-size:11.5px;">Cancel</button></div></div>`).join('')
         : 'No paid subscriptions yet.';
+      subsBox.querySelectorAll('.cancel-sub-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          if (!window.confirm('Cancel and delete this subscription?')) return;
+          btn.disabled = true;
+          try {
+            await resellerFetch(`/billing/subscriptions/${encodeURIComponent(btn.dataset.subId)}`, { method: 'DELETE' });
+            setStatus('Subscription cancelled', 'connected');
+            await loadBillingOverview();
+          } catch (err) {
+            setStatus(err.message, 'error');
+            btn.disabled = false;
+          }
+        });
+      });
+    }
+    if (platformCurrentUser) {
+      if ($('#acct-name-inp')) $('#acct-name-inp').value = platformCurrentUser.name || '';
+      if ($('#acct-email-inp')) $('#acct-email-inp').value = platformCurrentUser.email || '';
+      if ($('#acct-pass-inp')) $('#acct-pass-inp').value = '';
+      if ($('#acct-delete-btn')) $('#acct-delete-btn').style.display = platformCurrentUser.role === 'admin' ? 'none' : 'inline-flex';
     }
     const pays = data.payments || [];
     if (payBox) {
@@ -1874,6 +1933,41 @@ async function loadBillingOverview() {
 }
 
 $('#billing-refresh-btn')?.addEventListener('click', loadBillingOverview);
+$('#acct-save-btn')?.addEventListener('click', async () => {
+  const name = ($('#acct-name-inp')?.value || '').trim();
+  const email = ($('#acct-email-inp')?.value || '').trim();
+  const password = $('#acct-pass-inp')?.value || '';
+  try {
+    const res = await resellerFetch('/auth/me', {
+      method: 'PUT',
+      body: JSON.stringify({ name, email, ...(password ? { password } : {}) }),
+    });
+    if (res?.user) {
+      platformCurrentUser = res.user;
+      const label = res.user.role === 'admin' ? `${res.user.email} · Admin (Free)` : `${res.user.email}`;
+      if ($('#platform-user-pill')) $('#platform-user-pill').textContent = label;
+      if ($('#sidebar-user-email')) $('#sidebar-user-email').textContent = `Signed in: ${label}`;
+      if ($('#acct-pass-inp')) $('#acct-pass-inp').value = '';
+    }
+    setStatus('Account details updated', 'connected');
+    await loadBillingOverview();
+  } catch (e) { setStatus(e.message, 'error'); }
+});
+$('#acct-delete-btn')?.addEventListener('click', async () => {
+  if (!window.confirm('Permanently delete your account and ALL your web services, databases, sandboxes, email domains, mailboxes, and subscriptions? This cannot be undone.')) return;
+  try {
+    await resellerFetch('/auth/me', { method: 'DELETE' });
+    localStorage.removeItem('iecloudbase-auth-token');
+    if (platformCurrentUser?.id) localStorage.removeItem(`iesandbox-routes-v2:${platformCurrentUser.id}`);
+    platformAuthToken = '';
+    platformCurrentUser = null;
+    document.body.classList.remove('is-admin');
+    if ($('#platform-topbar-controls')) $('#platform-topbar-controls').style.display = 'none';
+    if ($('#sidebar-auth-footer')) $('#sidebar-auth-footer').style.display = 'none';
+    if ($('#platform-landing-screen')) $('#platform-landing-screen').style.display = 'block';
+    setStatus('Account and all records deleted', 'connected');
+  } catch (e) { setStatus(e.message, 'error'); }
+});
 $('#billing-autosuspend-btn')?.addEventListener('click', async () => {
   try {
     const r = await resellerFetch('/billing/autosuspend', { method: 'POST' });
@@ -1908,23 +2002,149 @@ $('#billing-save-pricing-btn')?.addEventListener('click', async () => {
   } catch (e) { setStatus(e.message, 'error'); }
 });
 
+function getPlatformPlansList() {
+  const pr = platformBillingConfig?.pricing?.prices || {};
+  return [
+    {
+      id: 'starter', title: 'Starter Compute', badge: 'App Hosting', price: pr.webStarter ?? 7,
+      specs: '0.5 vCPU · 512 MB RAM · 2 GB Disk',
+      where: 'Unlocks in: App Hosting → + New Web Service / Static Site',
+      bullets: ['1 live Web Service or Static Site', 'Automatic *.apps.iecloudbase.com HTTPS', 'GitHub auto-deploy & runtime logs'],
+    },
+    {
+      id: 'standard', title: 'Standard Compute', badge: 'App Hosting', price: pr.webStandard ?? 25,
+      specs: '1 vCPU · 2 GB RAM · 10 GB Disk',
+      where: 'Unlocks in: App Hosting → + New Web Service',
+      bullets: ['1 production Web Service (4× RAM)', 'Handles steady API & full-stack traffic', 'Custom domains + SSL included'],
+    },
+    {
+      id: 'pro', title: 'Pro (Heavy Duty)', badge: 'App Hosting', price: pr.webPro ?? 85,
+      specs: '2 vCPU · 4 GB RAM · 25 GB Disk',
+      where: 'Unlocks in: App Hosting → Web Service / Blueprint',
+      bullets: ['1 high-memory Web Service or Blueprint', 'Built for AI gateways & heavy Next.js builds', 'Priority container CPU/RAM limits'],
+    },
+    {
+      id: 'dedicated', title: 'Dedicated Node', badge: 'Enterprise', price: pr.webDedicated ?? 140,
+      specs: '4 vCPU · 8 GB RAM · 50 GB Disk',
+      where: 'Unlocks in: App Hosting → Heavy / Multi-Service',
+      bullets: ['Dedicated 8 GB RAM compute capacity', 'Run large AI/ML & multi-container stacks', 'Full isolation & persistent storage'],
+    },
+    {
+      id: 'postgres', title: 'Managed PostgreSQL', badge: 'Database', price: pr.postgres ?? 10.5,
+      specs: 'PostgreSQL 16/18 · 15 GB Storage',
+      where: 'Unlocks in: App Hosting → + New Postgres + Records Studio',
+      bullets: ['1 managed PostgreSQL database', 'Includes Records Studio (Tables, SQL, Auth)', 'Storage buckets & persistent disk control'],
+    },
+    {
+      id: 'redis', title: 'Key-Value (Redis)', badge: 'Cache', price: pr.redis ?? 10,
+      specs: '256 MB RAM · 250 Connections',
+      where: 'Unlocks in: App Hosting → + New Key Value',
+      bullets: ['1 managed Redis Key-Value store', 'Fast session, queue & API caching', 'Private internal network URL'],
+    },
+    {
+      id: 'email_domain', title: 'Business Email Domain', badge: 'Email Hosting', price: pr.emailDomain ?? 4,
+      specs: 'DKIM + SPF + DMARC · 30 Days',
+      where: 'Unlocks in: Email Hosting → + Add Email Domain',
+      bullets: ['Connect 1 custom business domain', 'Create @yourcompany.com mailboxes', 'Recallable Delivery + Business Logo Signatures'],
+    },
+    {
+      id: 'sandbox', title: 'Cloud Sandbox Pass', badge: 'Sandboxes', price: pr.sandbox ?? 5,
+      specs: 'Isolated Container · Web Terminal',
+      where: 'Unlocks in: Sandboxes → + Create Sandbox',
+      bullets: ['1 isolated cloud sandbox environment', 'Interactive shell, file browser & previews', 'Custom Domain & Route port binding'],
+    },
+  ];
+}
+
+function renderPlanCardsGrid(containerId, isLanding = false) {
+  const grid = $(containerId);
+  if (!grid) return;
+  const plans = getPlatformPlansList();
+  grid.innerHTML = plans.map((p) => `
+    <div class="dom-card" style="display:flex; flex-direction:column; justify-content:space-between; padding:18px; background:#ffffff;">
+      <div>
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px;">
+          <strong style="font-size:15px; color:var(--text-primary);">${p.title}</strong>
+          <span class="paas-runtime-pill">${p.badge}</span>
+        </div>
+        <div style="font-size:24px; font-weight:800; color:#0f172a; margin:4px 0;">
+          ${formatLocalMoney(p.price)} <span style="font-size:12px; font-weight:500; color:var(--text-secondary);">/ mo</span>
+        </div>
+        <div style="font-size:11.5px; color:#64748b; margin-bottom:8px;">$${Number(p.price).toFixed(2)} USD · ${p.specs}</div>
+        <div style="font-size:11px; font-weight:700; color:#0f766e; background:#f0fdfa; border:1px solid #ccfbf1; border-radius:6px; padding:4px 8px; margin-bottom:10px;">${p.where}</div>
+        <ul style="margin:0 0 14px; padding-left:16px; font-size:12px; color:var(--text-secondary); line-height:1.55;">
+          ${(p.bullets || []).map((b) => `<li>${b}</li>`).join('')}
+        </ul>
+      </div>
+      <button type="button" class="btn btn-primary btn-sm plan-sub-btn" data-plan-id="${p.id}" style="width:100%;">
+        ${isLanding ? 'Get Started' : (platformCurrentUser?.role === 'admin' ? 'Activate (Admin Free)' : 'Subscribe Now')}
+      </button>
+    </div>
+  `).join('');
+
+  grid.querySelectorAll('.plan-sub-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const planId = btn.dataset.planId;
+      if (isLanding && !platformCurrentUser) {
+        $('#pauth-tab-signup')?.click();
+        if ($('#platform-auth-screen')) $('#platform-auth-screen').style.display = 'flex';
+        return;
+      }
+      btn.disabled = true;
+      const origTxt = btn.textContent;
+      btn.textContent = 'Processing...';
+      try {
+        await resellerFetch('/billing/subscribe', {
+          method: 'POST',
+          body: JSON.stringify({ planId }),
+        });
+        setStatus(`Subscribed to ${planId} plan`, 'connected');
+        await loadBillingOverview();
+      } catch (e) {
+        setStatus(e.message, 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = origTxt;
+      }
+    });
+  });
+}
+
 (function initPlatformAuthAndCurrency() {
   const curSel = $('#platform-currency-select');
+  const lpCurSel = $('#landing-currency-select');
+  const syncCurrency = (val) => {
+    platformDisplayCurrency = val;
+    localStorage.setItem('iecloudbase-display-currency', val);
+    if (curSel) curSel.value = val;
+    if (lpCurSel) lpCurSel.value = val;
+    renderPlanCardsGrid('#landing-plans-grid', true);
+    renderPlanCardsGrid('#billing-plans-grid', false);
+    if ($('#view-billing')?.classList.contains('active')) loadBillingOverview();
+  };
   if (curSel) {
     curSel.value = platformDisplayCurrency;
-    curSel.addEventListener('change', () => {
-      platformDisplayCurrency = curSel.value;
-      localStorage.setItem('iecloudbase-display-currency', platformDisplayCurrency);
-      if ($('#view-billing')?.classList.contains('active')) loadBillingOverview();
-    });
+    curSel.addEventListener('change', () => syncCurrency(curSel.value));
+  }
+  if (lpCurSel) {
+    lpCurSel.value = platformDisplayCurrency;
+    lpCurSel.addEventListener('change', () => syncCurrency(lpCurSel.value));
   }
 
+  renderPlanCardsGrid('#landing-plans-grid', true);
+  renderPlanCardsGrid('#billing-plans-grid', false);
+
   fetch(`${RESELLER_API}/billing/config`).then((r) => r.json()).then((d) => {
-    if (d?.pricing) platformBillingConfig = d;
+    if (d?.pricing) {
+      platformBillingConfig = d;
+      renderPlanCardsGrid('#landing-plans-grid', true);
+      renderPlanCardsGrid('#billing-plans-grid', false);
+    }
   }).catch(() => {});
 
   if (document.documentElement.classList.contains('standalone-mail-mode')) return;
 
+  const landingScreen = $('#platform-landing-screen');
   const authScreen = $('#platform-auth-screen');
   const topControls = $('#platform-topbar-controls');
   const userPill = $('#platform-user-pill');
@@ -1935,15 +2155,36 @@ $('#billing-save-pricing-btn')?.addEventListener('click', async () => {
   const errEl = $('#pauth-err');
   let authMode = 'signin';
 
+  const openAuthModal = (mode = 'signin') => {
+    if (mode === 'signup') tabUp?.click();
+    else tabIn?.click();
+    if (authScreen) authScreen.style.display = 'flex';
+  };
+  $('#lp-signin-btn')?.addEventListener('click', () => openAuthModal('signin'));
+  $('#lp-footer-signin')?.addEventListener('click', () => openAuthModal('signin'));
+  $('#lp-signup-btn')?.addEventListener('click', () => openAuthModal('signup'));
+  $('#lp-hero-start-btn')?.addEventListener('click', () => openAuthModal('signup'));
+  $('#pauth-back-btn')?.addEventListener('click', () => {
+    if (authScreen) authScreen.style.display = 'none';
+  });
+
   const applyUserSession = (user) => {
     platformCurrentUser = user;
+    document.body.classList.toggle('is-admin', user?.role === 'admin');
+    if (landingScreen) landingScreen.style.display = 'none';
     if (authScreen) authScreen.style.display = 'none';
     if (topControls) topControls.style.display = 'flex';
-    if (userPill) {
-      userPill.textContent = user.role === 'admin' ? `${user.email} · Admin (Free)` : `${user.email}`;
-    }
+    const label = user.role === 'admin' ? `${user.email} · Admin (Free)` : `${user.email}`;
+    if (userPill) userPill.textContent = label;
+    if ($('#sidebar-auth-footer')) $('#sidebar-auth-footer').style.display = 'block';
+    if ($('#sidebar-user-email')) $('#sidebar-user-email').textContent = `Signed in: ${label}`;
+    if ($('#dom-bill-name-txt') && !$('#dom-bill-name-inp')?.value) $('#dom-bill-name-txt').textContent = user.name || user.email;
+    renderPlanCardsGrid('#billing-plans-grid', false);
+    loadDomainRoutesForUser();
+    renderDomainsTable();
     loadHostedApps?.();
     refreshSandboxes?.();
+    loadMailboxesFromServer?.();
   };
 
   if (tabIn && tabUp) {
@@ -1988,14 +2229,19 @@ $('#billing-save-pricing-btn')?.addEventListener('click', async () => {
     }
   });
 
-  $('#platform-logout-btn')?.addEventListener('click', async () => {
+  const handlePlatformLogout = async () => {
     try { await fetch(`${RESELLER_API}/auth/logout`, { method: 'POST', headers: { 'X-Auth-Token': platformAuthToken } }); } catch {}
     platformAuthToken = '';
     platformCurrentUser = null;
+    document.body.classList.remove('is-admin');
     localStorage.removeItem('iecloudbase-auth-token');
     if (topControls) topControls.style.display = 'none';
-    if (authScreen) authScreen.style.display = 'flex';
-  });
+    if ($('#sidebar-auth-footer')) $('#sidebar-auth-footer').style.display = 'none';
+    if (authScreen) authScreen.style.display = 'none';
+    if (landingScreen) landingScreen.style.display = 'block';
+  };
+  $('#platform-logout-btn')?.addEventListener('click', handlePlatformLogout);
+  $('#sidebar-logout-btn')?.addEventListener('click', handlePlatformLogout);
 
   if (platformAuthToken) {
     fetch(`${RESELLER_API}/auth/me`, { headers: { 'X-Auth-Token': platformAuthToken } })
@@ -2004,10 +2250,10 @@ $('#billing-save-pricing-btn')?.addEventListener('click', async () => {
       .catch(() => {
         platformAuthToken = '';
         localStorage.removeItem('iecloudbase-auth-token');
-        if (authScreen) authScreen.style.display = 'flex';
+        if (landingScreen) landingScreen.style.display = 'block';
       });
-  } else if (authScreen) {
-    authScreen.style.display = 'flex';
+  } else if (landingScreen) {
+    landingScreen.style.display = 'block';
   }
 })();
 
@@ -2126,7 +2372,8 @@ function computeCartTotals() {
     domainsOriginal += Math.max(item.renewalPrice || item.retailPrice + 5, item.retailPrice + 5) * yrs;
   }
   const addonSafeCost = domAddonSafePro ? 7.99 : 0;
-  const addonEmailCost = domAddonEmail ? 2.99 : 0;
+  const emailAddonPrice = Number(platformBillingConfig?.pricing?.prices?.emailDomain ?? 4);
+  const addonEmailCost = domAddonEmail ? emailAddonPrice : 0;
   const subtotal = domainsOriginal + addonSafeCost + addonEmailCost;
   const baseSavings = Math.max(0, domainsOriginal - domainsRetail);
   const icann = Number((0.20 * Math.max(1, totalYears)).toFixed(2));
@@ -2268,7 +2515,7 @@ async function submitDomainCheckout() {
   if (domainCart.length === 0) return setStatus('Your cart is empty', 'error');
   const leftBtn = $('#dom-pay-complete-left-btn');
   const rightBtn = $('#dom-pay-complete-right-btn');
-  const payMethod = document.querySelector('input[name="dom-pay-method"]:checked')?.value || 'card';
+  const payMethod = document.querySelector('input[name="dom-pay-method"]:checked')?.value || 'paystack';
   const totals = computeCartTotals();
   if (leftBtn) { leftBtn.disabled = true; leftBtn.textContent = 'Processing Payment...'; }
   if (rightBtn) { rightBtn.disabled = true; rightBtn.textContent = 'Processing Payment...'; }
@@ -2876,6 +3123,8 @@ function formatQuotaBytes(bytes) {
 async function loadMailboxesFromServer() {
   try {
     const data = await resellerFetch('/mail/overview');
+    const engineBanner = $('#mail-outbound-mode-tabs')?.closest('.dom-card');
+    if (engineBanner) engineBanner.style.display = data.outbound ? '' : 'none';
     if (data.outbound) {
       mailOutboundState = data.outbound;
       renderMailOutboundBanner();
@@ -2956,9 +3205,10 @@ function renderMailDomainsGrid() {
   if (mailClearDomainFilterBtn) {
     mailClearDomainFilterBtn.style.display = selectedMailDomain ? 'inline-flex' : 'none';
   }
+  const isAdminUser = !platformCurrentUser || platformCurrentUser.role === 'admin';
   const domainsToRender = mailDomains.length > 0
     ? mailDomains
-    : [{ id: 'default', domain: 'iecloudbase.com', mailboxCount: mailboxes.filter((m) => m.domain === 'iecloudbase.com').length, dkimSelector: null, dnsRecords: [] }];
+    : (isAdminUser ? [{ id: 'default', domain: 'iecloudbase.com', mailboxCount: mailboxes.filter((m) => m.domain === 'iecloudbase.com').length, dkimSelector: null, dnsRecords: [] }] : []);
 
   mailDomainsGrid.innerHTML = '';
 

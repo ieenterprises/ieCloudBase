@@ -68,7 +68,8 @@
       flex-direction: column;
       height: 100vh;
       transition: width 0.18s ease;
-      overflow: hidden;
+      overflow-y: auto;
+      overflow-x: hidden;
     }
 
     #sidebar.collapsed {
@@ -88,6 +89,10 @@
     }
     html.standalone-mail-mode #view-webmail {
       display: flex !important;
+    }
+
+    body:not(.is-admin) .admin-only-ui {
+      display: none !important;
     }
 
     #sidebar.collapsed .brand-logo,
@@ -112,6 +117,27 @@
     #sidebar.collapsed .nav-item {
       justify-content: center;
       padding: 10px;
+    }
+
+    #sidebar.collapsed #sidebar-user-email,
+    #sidebar.collapsed #sidebar-logout-btn span {
+      display: none !important;
+    }
+
+    #sidebar.collapsed #sidebar-auth-footer {
+      padding: 10px 8px !important;
+    }
+
+    #sidebar.collapsed #sidebar-logout-btn {
+      padding: 9px !important;
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+    }
+
+    #sidebar.collapsed #sidebar-logout-btn:hover {
+      background: var(--bg-subtle);
+      color: var(--text-primary);
     }
 
     .sidebar-toggle-btn {
@@ -2258,6 +2284,13 @@
     </div>
 
     <div class="sidebar-spacer"></div>
+    <div id="sidebar-auth-footer" style="padding:12px 14px; border-top:1px solid var(--border); background:#f8fafc;">
+      <div id="sidebar-user-email" style="font-size:12px; font-weight:700; color:var(--text-primary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-bottom:8px;">Signed in</div>
+      <button type="button" class="btn btn-secondary btn-sm" id="sidebar-logout-btn" title="Sign Out" style="width:100%; display:inline-flex; align-items:center; justify-content:center; gap:6px;">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+        <span>Sign Out</span>
+      </button>
+    </div>
   </aside>
 
   <!-- Main Content -->
@@ -2348,7 +2381,7 @@
           </div>
           <div class="table-footer">
             <span id="table-count-label">0 sandboxes</span>
-            <span>ieCloudbase v1</span>
+            <span class="admin-only-ui">ieCloudbase v1</span>
           </div>
         </div>
       </div>
@@ -2606,7 +2639,7 @@
             </div>
             <div class="table-footer">
               <span id="apps-count-label">0 services</span>
-              <span>ieCloudbase PaaS · paas.iecloudbase.com</span>
+              <span class="admin-only-ui">ieCloudbase PaaS · paas.iecloudbase.com</span>
             </div>
           </div>
 
@@ -4375,7 +4408,7 @@
           </div>
           <div class="table-footer">
             <span id="keys-count-label">0 keys</span>
-            <span>ieCloudbase Access Control</span>
+            <span class="admin-only-ui">ieCloudbase Access Control</span>
           </div>
         </div>
       </div>
@@ -4390,7 +4423,7 @@
             <p class="page-subtitle">Issue wildcard subdomains and manage HTTPS reverse-proxy routes on your ieSandbox server.</p>
           </div>
           <div style="display:flex; gap:8px;">
-            <button class="btn btn-secondary" id="copy-caddyfile-btn">Copy Caddyfile</button>
+            <button class="btn btn-secondary admin-only-ui" id="copy-caddyfile-btn">Copy Caddyfile</button>
             <button class="btn btn-primary" id="open-domain-drawer-btn">+ Add Route / Domain</button>
           </div>
         </div>
@@ -4425,7 +4458,7 @@
           </div>
           <div class="table-footer">
             <span id="domains-count-label">0 routes</span>
-            <span>Caddy HTTPS Reverse Proxy</span>
+            <span class="admin-only-ui">Caddy HTTPS Reverse Proxy</span>
           </div>
         </div>
       </div>
@@ -4540,7 +4573,7 @@
                         <div style="font-size:15px; font-weight:700;">Get custom email</div>
                       </div>
                     </div>
-                    <div style="font-size:20px; font-weight:800; margin:12px 0;">$2.99 <span style="font-size:12px; font-weight:500; color:var(--text-secondary);">/ month</span></div>
+                    <div style="font-size:20px; font-weight:800; margin:12px 0;">$4.00 <span style="font-size:12px; font-weight:500; color:var(--text-secondary);">/ month</span></div>
                     <button type="button" class="btn btn-primary btn-sm" id="dom-addon-email-btn" style="margin-bottom:14px;">Add to Cart</button>
                     <div style="font-size:12px; font-weight:700; margin-bottom:8px; padding-top:12px; border-top:1px solid var(--border);">Business Premium plan includes:</div>
                     <ul style="margin:0; padding-left:18px; font-size:12px; color:var(--text-secondary); line-height:1.8;">
@@ -4671,50 +4704,19 @@
 
             <div style="display:grid; grid-template-columns:minmax(0, 2fr) minmax(260px, 0.95fr); gap:22px; align-items:start;">
               <div>
-                <h2 style="font-size:18px; font-weight:700; margin:0 0 12px;">Payment Options</h2>
+                <h2 style="font-size:18px; font-weight:700; margin:0 0 12px;">Payment Method</h2>
                 <div class="dom-card" style="padding:0; overflow:hidden; margin-bottom:20px;">
-                  <label style="display:flex; align-items:center; gap:10px; padding:14px 18px; border-bottom:1px solid var(--border); cursor:pointer;">
-                    <input type="radio" name="dom-pay-method" value="paypal" />
-                    <span class="paas-runtime-pill">PayPal</span>
-                    <strong>PayPal</strong>
-                  </label>
-                  <label style="display:flex; align-items:center; gap:10px; padding:14px 18px; border-bottom:1px solid var(--border); cursor:pointer;">
-                    <input type="radio" name="dom-pay-method" value="gpay" />
-                    <span class="paas-runtime-pill">G Pay</span>
-                    <strong>Google Pay</strong>
-                  </label>
-                  <label style="display:flex; align-items:center; justify-content:space-between; padding:14px 18px; border-bottom:1px solid var(--border); cursor:pointer;">
+                  <label style="display:flex; align-items:center; justify-content:space-between; padding:16px 18px; border-bottom:1px solid var(--border); cursor:pointer; background:#f8fafc;">
                     <div style="display:flex; align-items:center; gap:10px;">
-                      <input type="radio" name="dom-pay-method" value="card" checked />
+                      <input type="radio" name="dom-pay-method" value="paystack" checked />
                       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
-                      <strong>Card</strong>
+                      <strong>Paystack Checkout</strong>
                     </div>
-                    <span style="font-size:11.5px; color:var(--text-secondary); font-weight:600;">VISA · MASTERCARD · AMEX · PAYSTACK</span>
+                    <span style="font-size:11.5px; color:#0f766e; font-weight:700;">VISA · MASTERCARD · VERVE · BANK TRANSFER</span>
                   </label>
-
-                  <div id="dom-card-fields" style="padding:16px 18px; background:#f8fafc; border-bottom:1px solid var(--border); display:grid; grid-template-columns:1fr 1fr; gap:10px;">
-                    <div style="grid-column:1 / -1;">
-                      <label style="display:block; font-size:12px; font-weight:600; margin-bottom:4px;">Cardholder Name</label>
-                      <input type="text" class="input" id="dom-card-name" placeholder="Full Name on Card" value="Tamunonimim Ibama" />
-                    </div>
-                    <div style="grid-column:1 / -1;">
-                      <label style="display:block; font-size:12px; font-weight:600; margin-bottom:4px;">Card Number</label>
-                      <input type="text" class="input" id="dom-card-number" placeholder="4242 •••• •••• 4242" value="4242 4242 4242 4242" style="font-family:var(--mono);" />
-                    </div>
-                    <div>
-                      <label style="display:block; font-size:12px; font-weight:600; margin-bottom:4px;">Expiry (MM/YY)</label>
-                      <input type="text" class="input" id="dom-card-exp" placeholder="12/28" value="12/28" style="font-family:var(--mono);" />
-                    </div>
-                    <div>
-                      <label style="display:block; font-size:12px; font-weight:600; margin-bottom:4px;">CVC</label>
-                      <input type="password" class="input" id="dom-card-cvc" placeholder="123" value="888" style="font-family:var(--mono);" />
-                    </div>
+                  <div style="padding:14px 18px; font-size:12.5px; color:var(--text-secondary); line-height:1.55;">
+                    Clicking <strong>Complete Order</strong> opens Paystack's secure payment popup. Global Visa &amp; Mastercard cards are supported worldwide. Your domain(s) register immediately once payment is confirmed.
                   </div>
-
-                  <label style="display:flex; align-items:center; gap:9px; padding:12px 18px; font-size:12.5px; color:var(--text-secondary); cursor:pointer;">
-                    <input type="checkbox" checked />
-                    Save as new default payment profile
-                  </label>
                 </div>
 
                 <!-- Billing Information -->
@@ -4724,16 +4726,16 @@
                 </div>
                 <div class="dom-card" style="padding:16px 18px; margin-bottom:18px;">
                   <div id="dom-billing-display" style="font-size:13px; color:var(--text-secondary); line-height:1.7;">
-                    <strong style="color:var(--text-primary);" id="dom-bill-name-txt">Tamunonimim Ibama</strong><br/>
-                    <span id="dom-bill-addr-txt">270 Trans Amadi Industrial Layout</span><br/>
-                    <span id="dom-bill-city-txt">Port Harcourt, Rivers State 500101 NG</span><br/>
-                    <span id="dom-bill-phone-txt">+234.8140173894</span>
+                    <strong style="color:var(--text-primary);" id="dom-bill-name-txt">Account Holder</strong><br/>
+                    <span id="dom-bill-addr-txt">Click Edit to add billing address (optional)</span><br/>
+                    <span id="dom-bill-city-txt"></span><br/>
+                    <span id="dom-bill-phone-txt"></span>
                   </div>
                   <div id="dom-billing-form" style="display:none; flex-direction:column; gap:8px; margin-top:8px;">
-                    <input type="text" class="input" id="dom-bill-name-inp" value="Tamunonimim Ibama" placeholder="Full Name" />
-                    <input type="text" class="input" id="dom-bill-addr-inp" value="270 Trans Amadi Industrial Layout" placeholder="Street Address" />
-                    <input type="text" class="input" id="dom-bill-city-inp" value="Port Harcourt, Rivers State 500101 NG" placeholder="City, State, Postal, Country" />
-                    <input type="text" class="input" id="dom-bill-phone-inp" value="+234.8140173894" placeholder="Phone Number" />
+                    <input type="text" class="input" id="dom-bill-name-inp" value="" placeholder="Full Name" />
+                    <input type="text" class="input" id="dom-bill-addr-inp" value="" placeholder="Street Address" />
+                    <input type="text" class="input" id="dom-bill-city-inp" value="" placeholder="City, State, Postal, Country" />
+                    <input type="text" class="input" id="dom-bill-phone-inp" value="" placeholder="Phone Number" />
                     <div><button type="button" class="btn btn-primary btn-sm" id="dom-billing-save-btn">Save Billing Info</button></div>
                   </div>
                 </div>
@@ -5175,7 +5177,7 @@ YOUR_HOSTNAME</pre>
         </div>
 
         <!-- Outbound Delivery Engine Banner (1-Click Direct Port 25 vs SMTP Relay Switcher) -->
-        <div class="dom-card" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; padding:14px 18px; margin-bottom:20px; background:#f8fafc;">
+        <div class="dom-card admin-only-ui" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; padding:14px 18px; margin-bottom:20px; background:#f8fafc;">
           <div style="font-size:12.5px; color:var(--text-secondary); line-height:1.6;">
             <div>Mail Engine: <strong style="color:var(--text-primary);">mail.iecloudbase.com</strong> &nbsp;·&nbsp; Elastic IP: <code id="mail-engine-ip">13.51.192.94</code> &nbsp;·&nbsp; Reverse DNS (PTR): <code id="mail-engine-ptr">mail.iecloudbase.com</code> <span class="paas-health-pill ok" style="margin:0 0 0 4px; padding:2px 7px; font-size:11px;">✓ Verified</span></div>
           </div>
@@ -5264,7 +5266,7 @@ YOUR_HOSTNAME</pre>
           </div>
           <div class="table-footer">
             <span id="email-count-label">0 mailboxes</span>
-            <span>ieCloudbase Mail · mail.iecloudbase.com</span>
+            <span class="admin-only-ui">ieCloudbase Mail · mail.iecloudbase.com</span>
           </div>
         </div>
 
@@ -5292,12 +5294,12 @@ YOUR_HOSTNAME</pre>
           </div>
           <div class="table-footer">
             <span id="mail-groups-count-label">0 group(s)</span>
-            <span>Automatic distribution · Personal &amp; Business</span>
+            <span class="admin-only-ui">Automatic distribution · Personal &amp; Business</span>
           </div>
         </div>
 
         <!-- IMAP / SMTP Client Connection Info -->
-        <div class="dom-card">
+        <div class="dom-card admin-only-ui">
           <h3>Mail Client Settings (Outlook / Apple Mail / Thunderbird / Mobile)</h3>
           <div class="overview-grid-2">
             <div class="sec-feature-card">
@@ -5667,21 +5669,149 @@ YOUR_HOSTNAME</pre>
         </div>
 
         <div class="dom-card" style="margin-bottom:16px;">
+          <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+            <div>
+              <h3 style="margin:0; font-size:15px;">Cloud &amp; Service Plans</h3>
+              <p style="margin:3px 0 0; font-size:12px; color:var(--text-secondary);">Subscribe to a plan below, or pay directly when creating a Web Service, Database, Email Domain, Sandbox, or Domain.</p>
+            </div>
+          </div>
+          <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px 14px; font-size:12.5px; color:#334155; margin-bottom:14px;">
+            <strong>How Billing Works:</strong> When you subscribe to a plan here, you get a <strong>30-day active plan slot</strong> — your next deployment in <strong>App Hosting</strong>, <strong>Email Hosting</strong>, or <strong>Sandboxes</strong> uses it automatically with <strong>no extra charge</strong>. (Admin accounts bypass all charges.)
+          </div>
+          <div id="billing-plans-grid" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:12px;"></div>
+        </div>
+
+        <div class="dom-card" style="margin-bottom:16px;">
           <h3 style="margin:0 0 10px; font-size:15px;">Active Subscriptions</h3>
           <div id="billing-subs-list" style="font-size:13px; color:var(--text-secondary);">Loading subscriptions...</div>
         </div>
 
-        <div class="dom-card">
+        <div class="dom-card" style="margin-bottom:16px;">
           <h3 style="margin:0 0 10px; font-size:15px;">Paystack Payment History</h3>
           <div id="billing-payments-list" style="font-size:13px; color:var(--text-secondary);">Loading payments...</div>
+        </div>
+
+        <div class="dom-card" id="billing-account-settings-card">
+          <h3 style="margin:0 0 4px; font-size:15px;">Account Settings</h3>
+          <p style="margin:0 0 12px; font-size:12.5px; color:var(--text-secondary);">Update your profile, password, or permanently delete your account and all associated cloud, database, email, and sandbox records.</p>
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:10px; margin-bottom:12px;">
+            <div>
+              <label style="font-size:11.5px; font-weight:600;">Full Name</label>
+              <input type="text" class="input" id="acct-name-inp" placeholder="Your name" style="margin-bottom:0;" />
+            </div>
+            <div>
+              <label style="font-size:11.5px; font-weight:600;">Email Address</label>
+              <input type="email" class="input" id="acct-email-inp" placeholder="you@example.com" style="margin-bottom:0;" />
+            </div>
+            <div>
+              <label style="font-size:11.5px; font-weight:600;">New Password (optional)</label>
+              <input type="password" class="input" id="acct-pass-inp" placeholder="Leave blank to keep current" style="margin-bottom:0;" />
+            </div>
+          </div>
+          <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+            <button type="button" class="btn btn-primary btn-sm" id="acct-save-btn">Save Account Changes</button>
+            <button type="button" class="btn btn-danger-ghost btn-sm" id="acct-delete-btn">Delete Account &amp; All Records</button>
+          </div>
         </div>
       </div>
     </section>
   </div>
 
+  <!-- PUBLIC LANDING PAGE (shown before Sign In, hidden in standalone-mail-mode) -->
+  <div id="platform-landing-screen" style="display:none; position:fixed; inset:0; z-index:2400; background:#ffffff; overflow-y:auto; color:#0f172a; font-family:var(--sans);">
+    <header style="position:sticky; top:0; z-index:20; background:rgba(255,255,255,0.92); backdrop-filter:blur(10px); border-bottom:1px solid #e2e8f0; padding:14px 32px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px;">
+      <div style="display:flex; align-items:center; gap:10px;">
+        <img src="https://raw.githubusercontent.com/ieenterprises/logo/main/Company%20Logo%203.png" alt="ieCloudbase" style="width:36px; height:36px; border-radius:50%; object-fit:contain; border:1px solid #e2e8f0;" />
+        <strong style="font-size:18px; letter-spacing:-0.02em;">ieCloudbase</strong>
+        <span style="font-size:11px; font-weight:700; background:#eff6ff; color:#1d4ed8; padding:2px 8px; border-radius:999px;">Cloud</span>
+      </div>
+      <nav style="display:flex; align-items:center; gap:20px; font-size:13.5px; font-weight:600; color:#475569;">
+        <a href="#lp-features" style="color:inherit; text-decoration:none;">Features</a>
+        <a href="#lp-pricing" style="color:inherit; text-decoration:none;">Pricing</a>
+        <a href="https://mail.iecloudbase.com" target="_blank" style="color:inherit; text-decoration:none;">Webmail</a>
+      </nav>
+      <div style="display:flex; align-items:center; gap:8px;">
+        <select id="landing-currency-select" class="select" style="width:auto; font-size:12px; padding:5px 8px;">
+          <option value="USD">USD ($)</option>
+          <option value="NGN">NGN (₦)</option>
+          <option value="GBP">GBP (£)</option>
+          <option value="EUR">EUR (€)</option>
+          <option value="GHS">GHS (₵)</option>
+          <option value="KES">KES (KSh)</option>
+          <option value="ZAR">ZAR (R)</option>
+        </select>
+        <button type="button" class="btn btn-secondary btn-sm" id="lp-signin-btn">Sign In</button>
+        <button type="button" class="btn btn-primary btn-sm" id="lp-signup-btn">Get Started</button>
+      </div>
+    </header>
+
+    <section style="max-width:1120px; margin:0 auto; padding:64px 24px 48px; text-align:center;">
+      <div style="display:inline-block; background:#f1f5f9; border:1px solid #cbd5e1; border-radius:999px; padding:5px 14px; font-size:12px; font-weight:700; color:#0f172a; margin-bottom:18px;">
+        African-Origin Global Cloud Platform · Built by ieEnterprises
+      </div>
+      <h1 style="font-size:clamp(32px, 5vw, 54px); font-weight:800; line-height:1.1; letter-spacing:-0.03em; margin:0 auto 18px; max-width:860px; color:#0f172a;">
+        Deploy Apps, Databases, Domains &amp; Recallable Business Mail in One Cloud.
+      </h1>
+      <p style="font-size:17px; line-height:1.6; color:#475569; max-width:680px; margin:0 auto 28px;">
+        Launch web services, managed PostgreSQL with Records Studio, isolated code sandboxes, custom domains, and professional business email — with instant global card &amp; Paystack checkout.
+      </p>
+      <div style="display:flex; gap:12px; justify-content:center; flex-wrap:wrap;">
+        <button type="button" class="btn btn-primary" id="lp-hero-start-btn" style="padding:12px 24px; font-size:15px;">Create Your Cloud Account →</button>
+        <a href="#lp-pricing" class="btn btn-secondary" style="padding:12px 24px; font-size:15px; text-decoration:none;">View Pricing Plans</a>
+      </div>
+    </section>
+
+    <section id="lp-features" style="max-width:1120px; margin:0 auto; padding:32px 24px 56px;">
+      <h2 style="text-align:center; font-size:28px; font-weight:800; margin:0 0 28px;">Everything You Need to Build &amp; Scale</h2>
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(290px, 1fr)); gap:18px;">
+        <div class="dom-card" style="padding:22px;">
+          <h3 style="margin:0 0 8px; font-size:16px;">🚀 App Hosting &amp; Blueprints</h3>
+          <p style="margin:0; font-size:13.5px; color:#475569; line-height:1.55;">Deploy Node, Python, Docker, static sites, and multi-service <code>render.yaml</code> Blueprints with automatic Let's Encrypt HTTPS.</p>
+        </div>
+        <div class="dom-card" style="padding:22px;">
+          <h3 style="margin:0 0 8px; font-size:16px;">🗄️ Postgres, Redis &amp; Records Studio</h3>
+          <p style="margin:0; font-size:13.5px; color:#475569; line-height:1.55;">Provision managed databases with a built-in Table Editor, SQL Runner, Auth table browser, Storage buckets, and Disk controls.</p>
+        </div>
+        <div class="dom-card" style="padding:22px;">
+          <h3 style="margin:0 0 8px; font-size:16px;">📧 Business Email &amp; Recallable Mail</h3>
+          <p style="margin:0; font-size:13.5px; color:#475569; line-height:1.55;">Add your own business domain with auto-generated DKIM/SPF/DMARC, business signatures with logo, and Zero-Cache Recallable Delivery.</p>
+        </div>
+        <div class="dom-card" style="padding:22px;">
+          <h3 style="margin:0 0 8px; font-size:16px;">🧪 Isolated Cloud Sandboxes</h3>
+          <p style="margin:0; font-size:13.5px; color:#475569; line-height:1.55;">Spin up isolated compute environments with web terminal, file explorer, snapshots, and custom Domain &amp; Route bindings.</p>
+        </div>
+        <div class="dom-card" style="padding:22px;">
+          <h3 style="margin:0 0 8px; font-size:16px;">🌐 Domain Search &amp; Registration</h3>
+          <p style="margin:0; font-size:13.5px; color:#475569; line-height:1.55;">Search and register <code>.com</code>, <code>.io</code>, <code>.app</code>, and <code>.org</code> domains instantly and connect them straight to your apps and email.</p>
+        </div>
+        <div class="dom-card" style="padding:22px;">
+          <h3 style="margin:0 0 8px; font-size:16px;">💳 Multi-Currency Paystack Billing</h3>
+          <p style="margin:0; font-size:13.5px; color:#475569; line-height:1.55;">View pricing in USD, NGN, GBP, EUR, GHS, KES, or ZAR and pay securely with local or international cards.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="lp-pricing" style="background:#f8fafc; border-top:1px solid #e2e8f0; border-bottom:1px solid #e2e8f0; padding:56px 24px;">
+      <div style="max-width:1120px; margin:0 auto;">
+        <h2 style="text-align:center; font-size:28px; font-weight:800; margin:0 0 10px;">Transparent, Scalable Pricing Plans</h2>
+        <p style="text-align:center; font-size:14px; color:#475569; margin:0 0 32px;">Pay only for what you deploy. Dedicated CPU &amp; RAM limits keep your apps fast and reliable.</p>
+        <div id="landing-plans-grid" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:16px;"></div>
+      </div>
+    </section>
+
+    <footer style="max-width:1120px; margin:0 auto; padding:28px 24px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; font-size:13px; color:#64748b;">
+      <span>© 2026 ieCloudbase · ieEnterprises</span>
+      <div style="display:flex; gap:16px;">
+        <a href="https://mail.iecloudbase.com" target="_blank" style="color:inherit; text-decoration:none;">mail.iecloudbase.com</a>
+        <button type="button" id="lp-footer-signin" style="background:none; border:none; color:#0f172a; font-weight:600; cursor:pointer;">Sign In to Console</button>
+      </div>
+    </footer>
+  </div>
+
   <!-- PLATFORM AUTHENTICATION GATE (hidden in standalone-mail-mode or when signed in) -->
-  <div id="platform-auth-screen" style="display:none; position:fixed; inset:0; z-index:2500; background:linear-gradient(135deg, #f8fafc 0%, #e2e8f0 100%); align-items:center; justify-content:center; padding:20px;">
-    <div style="width:420px; max-width:95vw; background:#ffffff; border:1px solid var(--border); border-radius:14px; box-shadow:0 24px 60px rgba(15,23,42,0.14); padding:28px;">
+  <div id="platform-auth-screen" style="display:none; position:fixed; inset:0; z-index:2500; background:rgba(15,23,42,0.55); backdrop-filter:blur(4px); align-items:center; justify-content:center; padding:20px;">
+    <div style="width:420px; max-width:95vw; background:#ffffff; border:1px solid var(--border); border-radius:14px; box-shadow:0 24px 60px rgba(15,23,42,0.22); padding:28px; position:relative;">
+      <button type="button" id="pauth-back-btn" class="icon-btn" style="position:absolute; top:14px; right:14px;" title="Back to Landing Page">✕</button>
       <div style="display:flex; align-items:center; gap:12px; margin-bottom:16px;">
         <img src="https://raw.githubusercontent.com/ieenterprises/logo/main/Company%20Logo%203.png" alt="ieCloudbase" style="width:42px; height:42px; border-radius:50%; object-fit:contain; border:1px solid var(--border);" />
         <div>

@@ -796,12 +796,33 @@ async function requirePaidOrAdmin(req, res, { action, amountUsd }) {
   if (!user) return { user: null, allowed: true, isAdmin: true }; // backward-compatible if called without auth token
   if (user.role === 'admin') return { user, allowed: true, isAdmin: true };
   if (!(amountUsd > 0)) return { user, allowed: true, isAdmin: false };
+  const state = await loadPlatformState();
+  // Check if user already pre-subscribed to a matching Plan Credit in Billing & Revenue
+  const planMatchMap = {
+    web_starter: ['starter', 'standard', 'pro', 'dedicated'],
+    web_standard: ['standard', 'pro', 'dedicated'],
+    web_pro: ['pro', 'dedicated'],
+    postgres: ['postgres'],
+    redis: ['redis'],
+    blueprint: ['blueprint', 'pro', 'dedicated'],
+    email_domain: ['email_domain'],
+    sandbox: ['sandbox'],
+  };
+  const allowedPlans = planMatchMap[action] || [action];
+  const prePaidSub = state.subscriptions.find(
+    (s) => s.userId === user.id && s.status === 'active' && s.resourceKind === 'plans' && !s.boundResourceId && s.paidUntil > Date.now() && allowedPlans.includes(String(s.plan || '').toLowerCase()),
+  );
+  if (prePaidSub) {
+    prePaidSub.boundResourceId = `used_${Date.now()}`;
+    prePaidSub.boundAction = action;
+    await savePlatformState(state);
+    return { user, allowed: true, isAdmin: false, prePaidSub };
+  }
   const ref = String(req.headers['x-payment-reference'] || '').trim();
   if (!ref) {
     sendJson(res, 402, { error: 'Payment required before provisioning', paymentRequired: true, action, amountUsd });
     return { user, allowed: false, isAdmin: false };
   }
-  const state = await loadPlatformState();
   const pay = state.payments.find((p) => p.reference === ref && p.userId === user.id && p.status === 'success' && !p.consumed);
   if (!pay) {
     sendJson(res, 402, { error: 'Valid unconsumed Paystack payment reference is required', paymentRequired: true, action, amountUsd });
@@ -865,6 +886,7 @@ const server = http.createServer(async (req, res) => {
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, PATCH, OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Api-Key, X-User-Id, X-Auth-Token, X-Payment-Reference',
+      'Alt-Svc': 'clear',
     });
     return res.end();
   }
@@ -875,6 +897,13 @@ const server = http.createServer(async (req, res) => {
   try {
     if (pathname.startsWith('/sandbox-proxy')) {
       const targetPath = (pathname.slice('/sandbox-proxy'.length) || '/') + (url.search || '');
+      const authUser = await getAuthUser(req);
+      const isNonAdmin = Boolean(authUser && authUser.role !== 'admin');
+      if (isNonAdmin && req.method === 'POST' && targetPath.split('?')[0] === '/sandboxes') {
+        const pState = await loadPlatformState();
+        const gate = await requirePaidOrAdmin(req, res, { action: 'sandbox', amountUsd: pState.pricing.prices.sandbox });
+        if (!gate.allowed) return;
+      }
       const fwdHeaders = { Host: SANDBOX_HOST };
       const incomingApiKey = String(req.headers['x-api-key'] || '');
       const incomingAuth = String(req.headers['authorization'] || '');
@@ -892,6 +921,11 @@ const server = http.createServer(async (req, res) => {
       if (req.headers['content-length']) fwdHeaders['Content-Length'] = req.headers['content-length'];
       if (req.headers['accept']) fwdHeaders['Accept'] = req.headers['accept'];
 
+      const shouldFilterJson =
+        isNonAdmin &&
+        ((req.method === 'GET' && (targetPath.split('?')[0] === '/sandboxes' || targetPath.split('?')[0].endsWith('/keys'))) ||
+          (req.method === 'POST' && (targetPath.split('?')[0] === '/sandboxes' || targetPath.split('?')[0].endsWith('/keys'))));
+
       const proxyReq = https.request(
         {
           hostname: SANDBOX_HOST,
@@ -908,12 +942,52 @@ const server = http.createServer(async (req, res) => {
         },
         (proxyRes) => {
           const outHeaders = { ...proxyRes.headers };
+          delete outHeaders['alt-svc'];
+          outHeaders['Alt-Svc'] = 'clear';
+          delete outHeaders['strict-transport-security'];
+          delete outHeaders['connection'];
+          delete outHeaders['keep-alive'];
+          delete outHeaders['transfer-encoding'];
+          delete outHeaders['upgrade'];
           delete outHeaders['access-control-allow-origin'];
           delete outHeaders['access-control-allow-methods'];
           delete outHeaders['access-control-allow-headers'];
           outHeaders['Access-Control-Allow-Origin'] = '*';
           outHeaders['Access-Control-Allow-Methods'] = 'GET, POST, PUT, DELETE, PATCH, OPTIONS';
           outHeaders['Access-Control-Allow-Headers'] = 'Content-Type, Authorization, X-Api-Key, X-User-Id, X-Auth-Token, X-Payment-Reference';
+          if (shouldFilterJson && proxyRes.statusCode >= 200 && proxyRes.statusCode < 300) {
+            const chunks = [];
+            proxyRes.on('data', (c) => chunks.push(c));
+            proxyRes.on('end', async () => {
+              try {
+                const raw = Buffer.concat(chunks).toString('utf-8');
+                let parsed = JSON.parse(raw || '[]');
+                const pState = await loadPlatformState();
+                const cleanPath = targetPath.split('?')[0];
+                if (req.method === 'GET' && cleanPath === '/sandboxes' && Array.isArray(parsed)) {
+                  const owned = pState.resources?.sandboxes || {};
+                  parsed = parsed.filter((sb) => owned[sb.id] === authUser.id);
+                } else if (req.method === 'GET' && cleanPath.endsWith('/keys') && Array.isArray(parsed)) {
+                  const owned = pState.resources?.apiKeys || {};
+                  parsed = parsed.filter((k) => owned[k.id] === authUser.id);
+                } else if (req.method === 'POST' && cleanPath === '/sandboxes' && parsed?.id) {
+                  await recordResourceOwnership('sandboxes', parsed.id, authUser, { name: parsed.name || parsed.id, plan: 'sandbox', amountUsd: pState.pricing.prices.sandbox });
+                } else if (req.method === 'POST' && cleanPath.endsWith('/keys') && parsed?.id) {
+                  await recordResourceOwnership('apiKeys', parsed.id, authUser, { name: parsed.name || parsed.id });
+                }
+                const outBuf = Buffer.from(JSON.stringify(parsed));
+                delete outHeaders['content-length'];
+                delete outHeaders['content-encoding'];
+                outHeaders['Content-Length'] = String(outBuf.length);
+                res.writeHead(proxyRes.statusCode || 200, outHeaders);
+                res.end(outBuf);
+              } catch {
+                res.writeHead(proxyRes.statusCode || 200, outHeaders);
+                res.end(Buffer.concat(chunks));
+              }
+            });
+            return;
+          }
           res.writeHead(proxyRes.statusCode || 200, outHeaders);
           proxyRes.pipe(res);
         }
@@ -977,6 +1051,110 @@ const server = http.createServer(async (req, res) => {
       const user = await getAuthUser(req);
       if (!user) return sendJson(res, 401, { error: 'Not authenticated' });
       return sendJson(res, 200, { user: { id: user.id, email: user.email, name: user.name, role: user.role } });
+    }
+
+    if (req.method === 'PUT' && pathname === '/auth/me') {
+      const user = await getAuthUser(req);
+      if (!user) return sendJson(res, 401, { error: 'Not authenticated' });
+      const body = await readBody(req);
+      const state = await loadPlatformState();
+      const target = state.users.find((u) => u.id === user.id);
+      if (!target) return sendJson(res, 404, { error: 'User not found' });
+
+      const nextName = body.name !== undefined ? String(body.name).trim() : target.name;
+      const nextEmail = body.email !== undefined ? String(body.email).trim().toLowerCase() : target.email;
+      if (!nextEmail || !nextEmail.includes('@')) return sendJson(res, 400, { error: 'Valid email is required' });
+      if (nextEmail !== target.email && state.users.some((u) => u.email === nextEmail && u.id !== target.id)) {
+        return sendJson(res, 409, { error: 'Email is already in use by another account' });
+      }
+      if (body.password) {
+        if (String(body.password).length < 6) return sendJson(res, 400, { error: 'Password must be at least 6 characters' });
+        target.passwordHash = hashPlatformPassword(String(body.password));
+      }
+      target.name = nextName || target.name;
+      target.email = nextEmail;
+      for (const s of Object.values(state.sessions || {})) {
+        if (s.userId === target.id) s.email = nextEmail;
+      }
+      for (const sub of state.subscriptions || []) {
+        if (sub.userId === target.id) sub.email = nextEmail;
+      }
+      for (const p of state.payments || []) {
+        if (p.userId === target.id) p.email = nextEmail;
+      }
+      await savePlatformState(state);
+      return sendJson(res, 200, { user: { id: target.id, email: target.email, name: target.name, role: target.role } });
+    }
+
+    if (req.method === 'DELETE' && pathname === '/auth/me') {
+      const user = await getAuthUser(req);
+      if (!user) return sendJson(res, 401, { error: 'Not authenticated' });
+      if (user.role === 'admin') return sendJson(res, 403, { error: 'Primary Admin account cannot be deleted' });
+      const state = await loadPlatformState();
+
+      // 1. Delete owned Dokploy services & projects
+      for (const [svcId, owner] of Object.entries(state.resources?.services || {})) {
+        if (owner !== user.id) continue;
+        try { await dokploy('/api/application.delete', { method: 'POST', body: JSON.stringify({ applicationId: svcId }) }); } catch {}
+        try { await dokploy('/api/postgres.remove', { method: 'POST', body: JSON.stringify({ postgresId: svcId }) }); } catch {}
+        try { await dokploy('/api/redis.remove', { method: 'POST', body: JSON.stringify({ redisId: svcId }) }); } catch {}
+        delete state.resources.services[svcId];
+      }
+      for (const [projId, owner] of Object.entries(state.resources?.projects || {})) {
+        if (owner !== user.id) continue;
+        try { await dokploy('/api/project.remove', { method: 'POST', body: JSON.stringify({ projectId: projId }) }); } catch {}
+        delete state.resources.projects[projId];
+      }
+
+      // 2. Delete owned Sandboxes
+      for (const [sbId, owner] of Object.entries(state.resources?.sandboxes || {})) {
+        if (owner !== user.id) continue;
+        try {
+          if (SANDBOX_API_KEY) {
+            await fetch(`${SANDBOX_API_BASE}/sandboxes/${encodeURIComponent(sbId)}`, {
+              method: 'DELETE',
+              headers: { 'X-Api-Key': SANDBOX_API_KEY },
+            });
+          }
+        } catch {}
+        delete state.resources.sandboxes[sbId];
+      }
+
+      // 3. Delete owned Email Mailboxes & Custom Domains in Stalwart
+      try {
+        const [domResp, accResp] = await stalwartJmap([['x:Domain/get', {}, 'd0'], ['x:Account/get', {}, 'a0']]);
+        const allDoms = domResp?.[1]?.list || [];
+        const allAccs = accResp?.[1]?.list || [];
+        for (const [addr, owner] of Object.entries(state.resources?.mailboxes || {})) {
+          if (owner !== user.id) continue;
+          const local = addr.split('@')[0];
+          const acc = allAccs.find((a) => a.name === local || `${a.name}@${allDoms.find((d) => d.id === a.domainId)?.name || ''}`.toLowerCase() === addr);
+          if (acc) try { await stalwartJmap([['x:Account/set', { destroy: [acc.id] }, 'a1']]); } catch {}
+          delete state.resources.mailboxes[addr];
+        }
+        for (const [domName, owner] of Object.entries(state.resources?.emailDomains || {})) {
+          if (owner !== user.id || domName === 'iecloudbase.com') continue;
+          const domObj = allDoms.find((d) => String(d.name || '').toLowerCase() === domName);
+          if (domObj) try { await stalwartJmap([['x:Domain/set', { destroy: [domObj.id] }, 'd1']]); } catch {}
+          delete state.resources.emailDomains[domName];
+        }
+      } catch {}
+
+      // 4. Clean up all remaining ownership maps, git configs, subscriptions, payments, sessions, and user record
+      for (const bucket of Object.keys(state.resources || {})) {
+        for (const [k, owner] of Object.entries(state.resources[bucket] || {})) {
+          if (owner === user.id) delete state.resources[bucket][k];
+        }
+      }
+      if (state.gitConfigs) delete state.gitConfigs[user.id];
+      state.subscriptions = (state.subscriptions || []).filter((s) => s.userId !== user.id);
+      state.payments = (state.payments || []).filter((p) => p.userId !== user.id);
+      for (const [tok, sess] of Object.entries(state.sessions || {})) {
+        if (sess.userId === user.id) delete state.sessions[tok];
+      }
+      state.users = (state.users || []).filter((u) => u.id !== user.id);
+      await savePlatformState(state);
+      return sendJson(res, 200, { deleted: true });
     }
 
     if (req.method === 'POST' && pathname === '/auth/logout') {
@@ -1134,6 +1312,55 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, suspendedCount });
     }
 
+    if (req.method === 'POST' && pathname === '/billing/subscribe') {
+      const state = await loadPlatformState();
+      const body = await readBody(req);
+      const planId = String(body.planId || 'starter').toLowerCase();
+      const planPrices = {
+        starter: state.pricing.prices.webStarter ?? 7,
+        standard: state.pricing.prices.webStandard ?? 25,
+        pro: state.pricing.prices.webPro ?? 85,
+        dedicated: state.pricing.prices.webDedicated ?? 140,
+        postgres: state.pricing.prices.postgres ?? 10.5,
+        redis: state.pricing.prices.redis ?? 10,
+        blueprint: state.pricing.prices.blueprint ?? 15,
+        email_domain: state.pricing.prices.emailDomain ?? 4,
+        sandbox: state.pricing.prices.sandbox ?? 5,
+      };
+      const amountUsd = planPrices[planId] ?? 7;
+      const gate = await requirePaidOrAdmin(req, res, { action: `plan_${planId}`, amountUsd });
+      if (!gate.allowed) return;
+      const subId = 'plan_' + crypto.randomBytes(6).toString('hex');
+      await recordResourceOwnership('plans', subId, gate.user, {
+        name: `${planId.toUpperCase()} Plan`,
+        plan: planId,
+        amountUsd,
+        paymentRef: gate.payment?.reference,
+      });
+      return sendJson(res, 201, { subscribed: true, planId, amountUsd, freeForAdmin: gate.isAdmin });
+    }
+
+    const subDelMatch = pathname.match(/^\/billing\/subscriptions\/([^/]+)$/);
+    if (subDelMatch && req.method === 'DELETE') {
+      const user = await getAuthUser(req);
+      if (!user) return sendJson(res, 401, { error: 'Sign in required' });
+      const subId = decodeURIComponent(subDelMatch[1]);
+      const state = await loadPlatformState();
+      const idx = (state.subscriptions || []).findIndex((s) => s.id === subId);
+      if (idx === -1) return sendJson(res, 404, { error: 'Subscription not found' });
+      const sub = state.subscriptions[idx];
+      if (user.role !== 'admin' && sub.userId !== user.id) {
+        return sendJson(res, 403, { error: 'Access denied' });
+      }
+      if (sub.resourceKind === 'services' && sub.resourceId) {
+        try { await dokploy('/api/application.stop', { method: 'POST', body: JSON.stringify({ applicationId: sub.resourceId }) }); } catch {}
+        try { await dokploy('/api/postgres.stop', { method: 'POST', body: JSON.stringify({ postgresId: sub.resourceId }) }); } catch {}
+      }
+      state.subscriptions.splice(idx, 1);
+      await savePlatformState(state);
+      return sendJson(res, 200, { cancelled: true, id: subId });
+    }
+
     // Search domain availability + apply markup
     if (req.method === 'GET' && pathname === '/reseller/search') {
       const rawQuery = (url.searchParams.get('q') || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
@@ -1166,10 +1393,17 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { results });
     }
 
-    // List registered domains
+    // List registered domains (isolated per user for non-admins)
     if (req.method === 'GET' && pathname === '/reseller/domains') {
+      const authUser = await getAuthUser(req);
       const data = await namecom('/v4/domains');
-      return sendJson(res, 200, { domains: data?.domains || [] });
+      let list = data?.domains || [];
+      if (authUser && authUser.role !== 'admin') {
+        const pState = await loadPlatformState();
+        const owned = pState.resources?.domains || {};
+        list = list.filter((d) => owned[String(d.domainName || '').toLowerCase()] === authUser.id);
+      }
+      return sendJson(res, 200, { domains: list });
     }
 
     // Register a domain (Dev/Test environment)
@@ -1253,6 +1487,18 @@ const server = http.createServer(async (req, res) => {
           years,
           domain: regData?.domain || { domainName },
         });
+        await recordResourceOwnership('domains', domainName.toLowerCase(), authUser, { name: domainName, plan: 'domain', amountUsd: Number(body.totalUsd || 0) });
+        // If user selected ieCloudbase Mail add-on during domain purchase, auto-provision the domain in Email Hosting
+        if (body.addons?.customEmail) {
+          try {
+            const domResp = await stalwartJmap([['x:Domain/get', {}, 'd0']]);
+            const existingMailDom = (domResp[0]?.[1]?.list || []).find((d) => (d.name || '').toLowerCase() === domainName.toLowerCase());
+            if (!existingMailDom) {
+              await stalwartJmap([['x:Domain/set', { create: { d1: { name: domainName.toLowerCase(), enable: true } } }, 'd1']]);
+            }
+            await recordResourceOwnership('emailDomains', domainName.toLowerCase(), authUser, { name: domainName.toLowerCase(), plan: 'email-addon', amountUsd: 4.00 });
+          } catch {}
+        }
       }
 
       const orderId = 'ORD-' + Date.now().toString(36).toUpperCase() + '-' + Math.random().toString(36).slice(2, 6).toUpperCase();
@@ -1495,6 +1741,15 @@ const server = http.createServer(async (req, res) => {
         };
       });
 
+      const authUser = await getAuthUser(req);
+      if (authUser && authUser.role !== 'admin') {
+        const pState = await loadPlatformState();
+        const ownedDoms = pState.resources?.emailDomains || {};
+        const ownedMbs = pState.resources?.mailboxes || {};
+        const userDomains = domains.filter((d) => ownedDoms[String(d.domain || '').toLowerCase()] === authUser.id);
+        const userMailboxes = mailboxes.filter((m) => ownedMbs[String(m.address || '').toLowerCase()] === authUser.id);
+        return sendJson(res, 200, { outbound: null, domains: userDomains, mailboxes: userMailboxes });
+      }
       return sendJson(res, 200, {
         outbound: {
           mode: isDirectMode ? 'direct' : 'relay',
@@ -1708,6 +1963,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && pathname === '/mail/mailboxes') {
+      const authUser = await getAuthUser(req);
       const responses = await stalwartJmap([
         ['x:Domain/get', {}, 'd0'],
         ['x:Account/get', {}, 'a0'],
@@ -1715,21 +1971,39 @@ const server = http.createServer(async (req, res) => {
       const domains = responses[0]?.[1]?.list || [];
       const domainById = Object.fromEntries(domains.map((d) => [d.id, d.name]));
       const accounts = (responses[1]?.[1]?.list || []).filter((a) => a['@type'] === 'User');
-      const mailboxes = accounts.map((a) => ({
+      let mailboxes = accounts.map((a) => ({
         id: a.id,
         address: a.domainId && domainById[a.domainId] ? `${a.name}@${domainById[a.domainId]}` : a.name,
         displayName: a.description || a.name,
         domain: domainById[a.domainId] || 'iecloudbase.com',
       }));
+      if (authUser && authUser.role !== 'admin') {
+        const pState = await loadPlatformState();
+        const ownedMbs = pState.resources?.mailboxes || {};
+        mailboxes = mailboxes.filter((m) => ownedMbs[String(m.address || '').toLowerCase()] === authUser.id);
+      }
       return sendJson(res, 200, { mailboxes });
     }
 
     if (req.method === 'POST' && pathname === '/mail/mailboxes') {
+      const pState = await loadPlatformState();
       const body = await readBody(req);
       const { address, domain, displayName, password, quotaBytes } = body;
       if (!address || !domain || !password) {
         return sendJson(res, 400, { error: 'address, domain, and password are required' });
       }
+      const authUser = await getAuthUser(req);
+      if (authUser && authUser.role !== 'admin') {
+        if (domain.trim().toLowerCase() === 'iecloudbase.com') {
+          return sendJson(res, 403, { error: 'Personal @iecloudbase.com accounts can be created at mail.iecloudbase.com. Add your own business domain first to create business mailboxes.' });
+        }
+        const ownedDoms = pState.resources?.emailDomains || {};
+        if (ownedDoms[domain.trim().toLowerCase()] !== authUser.id) {
+          return sendJson(res, 403, { error: `You must add and own ${domain} in Email Hosting before creating mailboxes on it.` });
+        }
+      }
+      const gate = await requirePaidOrAdmin(req, res, { action: 'mailbox', amountUsd: pState.pricing.prices.mailbox });
+      if (!gate.allowed) return;
       const localName = address.includes('@') ? address.split('@')[0] : address;
 
       // 1. Find or create the domain in Stalwart
@@ -1779,7 +2053,9 @@ const server = http.createServer(async (req, res) => {
         const notCreated = accResp[0]?.[1]?.notCreated?.u1;
         throw new Error(notCreated?.description || notCreated?.type || JSON.stringify(accResp));
       }
-      return sendJson(res, 201, { created: true, id: createdAcc.id, address });
+      const fullAddr = address.includes('@') ? address.toLowerCase() : `${address.toLowerCase()}@${domain.toLowerCase()}`;
+      await recordResourceOwnership('mailboxes', fullAddr, gate.user, { name: fullAddr, plan: 'mailbox', amountUsd: pState.pricing.prices.mailbox, paymentRef: gate.payment?.reference });
+      return sendJson(res, 201, { created: true, id: createdAcc.id, address: fullAddr });
     }
 
     const mailDelMatch = pathname.match(/^\/mail\/mailboxes\/(.+)$/);
@@ -1799,7 +2075,14 @@ const server = http.createServer(async (req, res) => {
     // GROUP MAIL (Dedicated Group Addresses + Personal Contact Groups)
     // =========================================================================
     if (req.method === 'GET' && pathname === '/mail/groups') {
+      const authUser = await getAuthUser(req);
       const store = readGroupMailStore();
+      if (authUser && authUser.role !== 'admin') {
+        const pState = await loadPlatformState();
+        const ownedDoms = pState.resources?.emailDomains || {};
+        const groups = (store.groups || []).filter((g) => ownedDoms[String(g.domain || '').toLowerCase()] === authUser.id);
+        return sendJson(res, 200, { groups });
+      }
       return sendJson(res, 200, { groups: store.groups });
     }
 
@@ -2749,8 +3032,13 @@ const server = http.createServer(async (req, res) => {
         const pState = await loadPlatformState();
         const ownedProjIds = pState.resources?.projects || {};
         const ownedSvcIds = pState.resources?.services || {};
-        const filteredServices = services.filter((s) => ownedSvcIds[s.id] === authUser.id);
-        const filteredProjects = projects.filter((p) => ownedProjIds[p.id] === authUser.id);
+        const filteredServices = services.filter((s) => ownedSvcIds[s.id] === authUser.id || ownedProjIds[s.projectId] === authUser.id);
+        const filteredProjects = projects
+          .filter((p) => ownedProjIds[p.id] === authUser.id)
+          .map((p) => ({
+            ...p,
+            serviceCount: filteredServices.filter((s) => s.projectId === p.id).length,
+          }));
         return sendJson(res, 200, { projects: filteredProjects, services: filteredServices });
       }
       return sendJson(res, 200, { projects, services });
@@ -2863,7 +3151,24 @@ const server = http.createServer(async (req, res) => {
     }
 
     // --- GitHub / Git Provider (Composio Managed OAuth + Fallback) & Blueprint Inspection ---
+    function getComposioEntityId(user) {
+      return user && user.role !== 'admin' ? `iecloudbase-${user.id}` : COMPOSIO_USER_ID;
+    }
+    async function readGitConfigForUser(user) {
+      if (!user || user.role === 'admin') return readGitConfig();
+      const pState = await loadPlatformState();
+      return pState.gitConfigs?.[user.id] || { connected: false };
+    }
+    async function writeGitConfigForUser(user, cfg) {
+      if (!user || user.role === 'admin') return writeGitConfig(cfg);
+      const pState = await loadPlatformState();
+      if (!pState.gitConfigs) pState.gitConfigs = {};
+      pState.gitConfigs[user.id] = cfg;
+      await savePlatformState(pState);
+    }
+
     if (req.method === 'POST' && pathname === '/paas/git/composio/initiate') {
+      const authUser = await getAuthUser(req);
       const body = await readBody(req);
       const provider = ['github', 'gitlab', 'bitbucket'].includes((body.provider || '').toLowerCase())
         ? body.provider.toLowerCase()
@@ -2873,7 +3178,7 @@ const server = http.createServer(async (req, res) => {
         method: 'POST',
         body: JSON.stringify({
           auth_config_id: authConfigId,
-          user_id: COMPOSIO_USER_ID,
+          user_id: getComposioEntityId(authUser),
           callback_url: `http://localhost:${PORT}/paas/git/composio/callback?provider=${encodeURIComponent(provider)}`,
         }),
       });
@@ -2906,12 +3211,14 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && pathname === '/paas/git/config') {
+      const authUser = await getAuthUser(req);
+      const entityId = getComposioEntityId(authUser);
       const [ghAcc, glAcc, bbAcc] = await Promise.all([
-        getActiveComposioAccount('github'),
-        getActiveComposioAccount('gitlab'),
-        getActiveComposioAccount('bitbucket'),
+        getActiveComposioAccount('github', entityId),
+        getActiveComposioAccount('gitlab', entityId),
+        getActiveComposioAccount('bitbucket', entityId),
       ]);
-      const cfg = readGitConfig();
+      const cfg = await readGitConfigForUser(authUser);
       let ghUsername = cfg.username || '';
       let ghAvatar = cfg.avatarUrl || '';
       let ghConnected = Boolean(cfg.connected && cfg.username);
@@ -2922,7 +3229,7 @@ const server = http.createServer(async (req, res) => {
         ghConnected = true;
         ghVia = 'composio';
         try {
-          const me = await composioGitHubProxy('/user', ghAcc.id);
+          const me = await composioGitHubProxy('/user', ghAcc.id, entityId);
           if (me?.login) {
             ghUsername = me.login;
             ghAvatar = me.avatar_url || '';
@@ -2949,6 +3256,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'POST' && pathname === '/paas/git/connect') {
+      const authUser = await getAuthUser(req);
       const body = await readBody(req);
       const token = (body.token || '').trim();
       let username = (body.username || '').trim().replace(/^@/, '');
@@ -2971,7 +3279,7 @@ const server = http.createServer(async (req, res) => {
         repoCount: Array.isArray(repos) ? repos.length : (profile.public_repos || 0),
         connected: true,
       };
-      writeGitConfig(cfg);
+      await writeGitConfigForUser(authUser, cfg);
       return sendJson(res, 200, {
         connected: true,
         username: cfg.username,
@@ -2982,24 +3290,28 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'DELETE' && pathname === '/paas/git/connect') {
+      const authUser = await getAuthUser(req);
+      const entityId = getComposioEntityId(authUser);
       const provider = (url.searchParams.get('provider') || 'github').toLowerCase();
-      const acc = await getActiveComposioAccount(provider);
+      const acc = await getActiveComposioAccount(provider, entityId);
       if (acc?.id) {
         try { await composioFetch(`/connected_accounts/${encodeURIComponent(acc.id)}`, { method: 'DELETE' }); } catch {}
       }
       if (provider === 'github') {
-        writeGitConfig({ provider: 'github', username: '', token: '', avatarUrl: '', repoCount: 0, connected: false });
+        await writeGitConfigForUser(authUser, { provider: 'github', username: '', token: '', avatarUrl: '', repoCount: 0, connected: false });
       }
       return sendJson(res, 200, { disconnected: true });
     }
 
     if (req.method === 'GET' && pathname === '/paas/git/repos') {
-      const ghAcc = await getActiveComposioAccount('github');
-      const cfg = readGitConfig();
+      const authUser = await getAuthUser(req);
+      const entityId = getComposioEntityId(authUser);
+      const ghAcc = await getActiveComposioAccount('github', entityId);
+      const cfg = await readGitConfigForUser(authUser);
       let raw = [];
       let username = cfg.username || '';
       if (ghAcc?.id) {
-        raw = await composioGitHubProxy('/user/repos?sort=updated&per_page=100&affiliation=owner,collaborator,organization_member', ghAcc.id);
+        raw = await composioGitHubProxy('/user/repos?sort=updated&per_page=100&affiliation=owner,collaborator,organization_member', ghAcc.id, entityId);
         if (!username && Array.isArray(raw) && raw[0]?.owner?.login) username = raw[0].owner.login;
       } else if (cfg.connected && cfg.username) {
         raw = cfg.token
@@ -3023,13 +3335,15 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && pathname === '/paas/git/branches') {
+      const authUser = await getAuthUser(req);
+      const entityId = getComposioEntityId(authUser);
       const slug = parseRepoSlug(url.searchParams.get('repo') || '');
       if (!slug) return sendJson(res, 400, { error: 'Valid repo (owner/repo) required' });
-      const ghAcc = await getActiveComposioAccount('github');
-      const cfg = readGitConfig();
+      const ghAcc = await getActiveComposioAccount('github', entityId);
+      const cfg = await readGitConfigForUser(authUser);
       try {
         const list = ghAcc?.id
-          ? await composioGitHubProxy(`/repos/${slug}/branches?per_page=50`, ghAcc.id)
+          ? await composioGitHubProxy(`/repos/${slug}/branches?per_page=50`, ghAcc.id, entityId)
           : await githubFetch(`/repos/${slug}/branches?per_page=50`, cfg.token || '');
         return sendJson(res, 200, { branches: (Array.isArray(list) ? list : []).map((b) => b.name) });
       } catch {
@@ -3038,17 +3352,19 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'POST' && pathname === '/paas/blueprints/inspect') {
+      const authUser = await getAuthUser(req);
+      const entityId = getComposioEntityId(authUser);
       const body = await readBody(req);
       const slug = parseRepoSlug(body.repo || '');
       const branch = (body.branch || 'main').trim();
       const filePath = (body.path || 'render.yaml').trim().replace(/^\/+/, '');
       if (!slug) return sendJson(res, 400, { error: 'Valid GitHub repository (owner/repo or URL) is required' });
-      const ghAcc = await getActiveComposioAccount('github');
-      const cfg = readGitConfig();
+      const ghAcc = await getActiveComposioAccount('github', entityId);
+      const cfg = await readGitConfigForUser(authUser);
       const apiPath = `/repos/${slug}/contents/${encodeURIComponent(filePath).replace(/%2F/g, '/')}?ref=${encodeURIComponent(branch)}`;
       try {
         const fileData = ghAcc?.id
-          ? await composioGitHubProxy(apiPath, ghAcc.id)
+          ? await composioGitHubProxy(apiPath, ghAcc.id, entityId)
           : await githubFetch(apiPath, cfg.token || '');
         const yamlText = fileData.encoding === 'base64'
           ? Buffer.from(fileData.content || '', 'base64').toString('utf-8')
@@ -4367,7 +4683,19 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'POST' && pathname === '/paas/web-services') {
+      const pState = await loadPlatformState();
       const body = await readBody(req);
+      const planKey = String(body.plan || 'starter').toLowerCase();
+      const diskCost = body.disk && body.disk.sizeGB ? Number(body.disk.sizeGB) * (pState.pricing.prices.diskPerGb ?? 0.25) : 0;
+      const planAmount = (planKey === 'free'
+        ? 0
+        : planKey === 'pro'
+          ? pState.pricing.prices.webPro
+          : planKey === 'standard'
+            ? pState.pricing.prices.webStandard
+            : pState.pricing.prices.webStarter) + diskCost;
+      const gate = await requirePaidOrAdmin(req, res, { action: `web_${planKey}`, amountUsd: planAmount });
+      if (!gate.allowed) return;
       const rawName = (body.name || '').trim();
       const safeSlug = rawName.toLowerCase().replace(/[^a-z0-9-]/g, '');
       if (!safeSlug) return sendJson(res, 400, { error: 'Valid web service name is required' });
@@ -4573,10 +4901,34 @@ const server = http.createServer(async (req, res) => {
         }),
       });
 
+      // Enforce hard Docker CPU/RAM limits per plan for non-admin users
+      if (gate.user && !gate.isAdmin) {
+        const planLimits = {
+          free: { memoryLimit: String(512 * 1024 * 1024), cpuLimit: String(Math.round(0.1 * 1e9)) },
+          starter: { memoryLimit: String(512 * 1024 * 1024), cpuLimit: String(Math.round(0.5 * 1e9)) },
+          standard: { memoryLimit: String(2048 * 1024 * 1024), cpuLimit: String(Math.round(1.0 * 1e9)) },
+          pro: { memoryLimit: String(4096 * 1024 * 1024), cpuLimit: String(Math.round(2.0 * 1e9)) },
+        };
+        const lim = planLimits[planKey] || planLimits.starter;
+        try {
+          await dokploy('/api/application.update', {
+            method: 'POST',
+            body: JSON.stringify({ applicationId, memoryLimit: lim.memoryLimit, cpuLimit: lim.cpuLimit }),
+          });
+        } catch {}
+      }
+
       // 6. Trigger deployment
       await dokploy('/api/application.deploy', {
         method: 'POST',
         body: JSON.stringify({ applicationId }),
+      });
+
+      await recordResourceOwnership('services', applicationId, gate.user, {
+        name: rawName,
+        plan: planKey,
+        amountUsd: planAmount,
+        paymentRef: gate.payment?.reference,
       });
 
       return sendJson(res, 201, {
