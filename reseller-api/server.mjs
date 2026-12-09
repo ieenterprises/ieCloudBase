@@ -679,6 +679,7 @@ const DEFAULT_PLATFORM_STATE = {
   resources: { projects: {}, services: {}, sandboxes: {}, emailDomains: {}, mailboxes: {} },
   pricing: {
     settlementCurrency: 'NGN',
+    autoLiveFx: true,
     usdToNgn: 1600,
     fxBufferPct: 4,
     markupUsd: Number.isFinite(MARKUP_USD) ? MARKUP_USD : 5,
@@ -700,6 +701,7 @@ const DEFAULT_PLATFORM_STATE = {
   },
   subscriptions: [],
   payments: [],
+  snapshots: [],
 };
 
 function readPlatformStateSync() {
@@ -791,7 +793,7 @@ async function getAuthUser(req) {
   return user || null;
 }
 
-async function requirePaidOrAdmin(req, res, { action, amountUsd }) {
+async function requirePaidOrAdmin(req, res, { action, amountUsd, deferConsume = false }) {
   const user = await getAuthUser(req);
   if (!user) return { user: null, allowed: true, isAdmin: true }; // backward-compatible if called without auth token
   if (user.role === 'admin') return { user, allowed: true, isAdmin: true };
@@ -810,13 +812,28 @@ async function requirePaidOrAdmin(req, res, { action, amountUsd }) {
   };
   const allowedPlans = planMatchMap[action] || [action];
   const prePaidSub = state.subscriptions.find(
-    (s) => s.userId === user.id && s.status === 'active' && s.resourceKind === 'plans' && !s.boundResourceId && s.paidUntil > Date.now() && allowedPlans.includes(String(s.plan || '').toLowerCase()),
+    (s) =>
+      s.userId === user.id &&
+      s.status === 'active' &&
+      s.resourceKind === 'plans' &&
+      !s.boundResourceId &&
+      s.paidUntil > Date.now() &&
+      allowedPlans.includes(String(s.plan || '').toLowerCase()) &&
+      Number(s.amountUsd || 0) >= Number(amountUsd || 0),
   );
   if (prePaidSub) {
-    prePaidSub.boundResourceId = `used_${Date.now()}`;
-    prePaidSub.boundAction = action;
-    await savePlatformState(state);
-    return { user, allowed: true, isAdmin: false, prePaidSub };
+    const consume = async (resourceId = '', resourceName = '') => {
+      const fresh = await loadPlatformState();
+      const target = fresh.subscriptions.find((s) => s.id === prePaidSub.id);
+      if (target) {
+        target.boundResourceId = resourceId || `used_${Date.now()}`;
+        target.boundAction = action;
+        if (resourceName) target.boundResourceName = resourceName;
+        await savePlatformState(fresh);
+      }
+    };
+    if (!deferConsume) await consume();
+    return { user, allowed: true, isAdmin: false, prePaidSub, consume };
   }
   const ref = String(req.headers['x-payment-reference'] || '').trim();
   if (!ref) {
@@ -828,10 +845,17 @@ async function requirePaidOrAdmin(req, res, { action, amountUsd }) {
     sendJson(res, 402, { error: 'Valid unconsumed Paystack payment reference is required', paymentRequired: true, action, amountUsd });
     return { user, allowed: false, isAdmin: false };
   }
-  pay.consumed = true;
-  pay.consumedAction = action;
-  await savePlatformState(state);
-  return { user, allowed: true, isAdmin: false, payment: pay };
+  const consume = async () => {
+    const fresh = await loadPlatformState();
+    const targetPay = fresh.payments.find((p) => p.reference === ref && p.userId === user.id);
+    if (targetPay && !targetPay.consumed) {
+      targetPay.consumed = true;
+      targetPay.consumedAction = action;
+      await savePlatformState(fresh);
+    }
+  };
+  if (!deferConsume) await consume();
+  return { user, allowed: true, isAdmin: false, payment: pay, consume };
 }
 
 async function recordResourceOwnership(kind, resourceId, user, { name = '', plan = 'starter', amountUsd = 0, paymentRef = '' } = {}) {
@@ -880,6 +904,74 @@ async function runAutoSuspendSweep() {
 }
 setInterval(() => { runAutoSuspendSweep().catch(() => {}); }, 6 * 3600 * 1000).unref();
 
+let lastLiveFxSyncMs = 0;
+let liveFxSyncPromise = null;
+async function refreshLiveFxRatesIfStale(force = false) {
+  const state = await loadPlatformState();
+  if (state.pricing?.autoLiveFx === false && !force) return state;
+  if (!force && Date.now() - lastLiveFxSyncMs < 30 * 60 * 1000 && state.pricing?.fxUpdatedAt) {
+    return state;
+  }
+  if (liveFxSyncPromise) return liveFxSyncPromise;
+  liveFxSyncPromise = (async () => {
+    try {
+      let rates = null;
+      let source = 'open.er-api.com';
+      try {
+        const res = await fetch('https://open.er-api.com/v6/latest/USD', { signal: AbortSignal.timeout(5000) });
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.rates?.NGN > 100) rates = data.rates;
+        }
+      } catch {}
+      if (!rates) {
+        const res2 = await fetch('https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.json', { signal: AbortSignal.timeout(5000) });
+        if (res2.ok) {
+          const d2 = await res2.json();
+          if (d2?.usd?.ngn > 100) {
+            source = 'currency-api';
+            rates = {
+              NGN: d2.usd.ngn,
+              GHS: d2.usd.ghs,
+              KES: d2.usd.kes,
+              ZAR: d2.usd.zar,
+              GBP: d2.usd.gbp,
+              EUR: d2.usd.eur,
+              CAD: d2.usd.cad,
+            };
+          }
+        }
+      }
+      if (rates && Number(rates.NGN) > 100) {
+        const fresh = await loadPlatformState();
+        fresh.pricing.usdToNgn = Number(Number(rates.NGN).toFixed(2));
+        fresh.pricing.ratesFromUsd = {
+          USD: 1,
+          NGN: fresh.pricing.usdToNgn,
+          GBP: Number(Number(rates.GBP || fresh.pricing.ratesFromUsd?.GBP || 0.79).toFixed(4)),
+          EUR: Number(Number(rates.EUR || fresh.pricing.ratesFromUsd?.EUR || 0.92).toFixed(4)),
+          GHS: Number(Number(rates.GHS || fresh.pricing.ratesFromUsd?.GHS || 12).toFixed(2)),
+          KES: Number(Number(rates.KES || fresh.pricing.ratesFromUsd?.KES || 130).toFixed(2)),
+          ZAR: Number(Number(rates.ZAR || fresh.pricing.ratesFromUsd?.ZAR || 17.5).toFixed(2)),
+          CAD: Number(Number(rates.CAD || fresh.pricing.ratesFromUsd?.CAD || 1.4).toFixed(4)),
+        };
+        fresh.pricing.fxSource = source;
+        fresh.pricing.fxUpdatedAt = new Date().toISOString();
+        lastLiveFxSyncMs = Date.now();
+        await savePlatformState(fresh);
+        return fresh;
+      }
+    } catch {}
+    finally {
+      liveFxSyncPromise = null;
+    }
+    return state;
+  })();
+  return liveFxSyncPromise;
+}
+refreshLiveFxRatesIfStale(true).catch(() => {});
+setInterval(() => { refreshLiveFxRatesIfStale(true).catch(() => {}); }, 60 * 60 * 1000).unref();
+
 const server = http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') {
     res.writeHead(204, {
@@ -899,10 +991,12 @@ const server = http.createServer(async (req, res) => {
       const targetPath = (pathname.slice('/sandbox-proxy'.length) || '/') + (url.search || '');
       const authUser = await getAuthUser(req);
       const isNonAdmin = Boolean(authUser && authUser.role !== 'admin');
-      if (isNonAdmin && req.method === 'POST' && targetPath.split('?')[0] === '/sandboxes') {
+      const cleanProxyPath = targetPath.split('?')[0];
+      let sandboxGate = null;
+      if (isNonAdmin && req.method === 'POST' && cleanProxyPath === '/sandboxes') {
         const pState = await loadPlatformState();
-        const gate = await requirePaidOrAdmin(req, res, { action: 'sandbox', amountUsd: pState.pricing.prices.sandbox });
-        if (!gate.allowed) return;
+        sandboxGate = await requirePaidOrAdmin(req, res, { action: 'sandbox', amountUsd: pState.pricing.prices.sandbox, deferConsume: true });
+        if (!sandboxGate.allowed) return;
       }
       const fwdHeaders = { Host: SANDBOX_HOST };
       const incomingApiKey = String(req.headers['x-api-key'] || '');
@@ -971,7 +1065,13 @@ const server = http.createServer(async (req, res) => {
                   const owned = pState.resources?.apiKeys || {};
                   parsed = parsed.filter((k) => owned[k.id] === authUser.id);
                 } else if (req.method === 'POST' && cleanPath === '/sandboxes' && parsed?.id) {
-                  await recordResourceOwnership('sandboxes', parsed.id, authUser, { name: parsed.name || parsed.id, plan: 'sandbox', amountUsd: pState.pricing.prices.sandbox });
+                  if (sandboxGate?.consume) await sandboxGate.consume(parsed.id, parsed.name || parsed.id);
+                  await recordResourceOwnership('sandboxes', parsed.id, authUser, {
+                    name: parsed.name || parsed.id,
+                    plan: 'sandbox',
+                    amountUsd: sandboxGate?.prePaidSub ? 0 : pState.pricing.prices.sandbox,
+                    paymentRef: sandboxGate?.payment?.reference,
+                  });
                 } else if (req.method === 'POST' && cleanPath.endsWith('/keys') && parsed?.id) {
                   await recordResourceOwnership('apiKeys', parsed.id, authUser, { name: parsed.name || parsed.id });
                 }
@@ -987,6 +1087,21 @@ const server = http.createServer(async (req, res) => {
               }
             });
             return;
+          }
+          if (req.method === 'DELETE' && cleanProxyPath.startsWith('/sandboxes/') && proxyRes.statusCode >= 200 && proxyRes.statusCode < 300) {
+            const deletedSbId = cleanProxyPath.slice('/sandboxes/'.length).split('/')[0];
+            loadPlatformState().then((st) => {
+              let changed = false;
+              for (const sub of st.subscriptions || []) {
+                if (sub.resourceKind === 'plans' && sub.boundResourceId === deletedSbId) {
+                  sub.boundResourceId = null;
+                  sub.boundAction = null;
+                  sub.boundResourceName = null;
+                  changed = true;
+                }
+              }
+              if (changed) return savePlatformState(st);
+            }).catch(() => {});
           }
           res.writeHead(proxyRes.statusCode || 200, outHeaders);
           proxyRes.pipe(res);
@@ -1169,11 +1284,11 @@ const server = http.createServer(async (req, res) => {
 
     // --- Billing, Paystack Checkout, Dynamic Pricing & Auto-Suspend ---
     if (req.method === 'GET' && pathname === '/billing/config') {
-      const state = await loadPlatformState();
+      const state = await refreshLiveFxRatesIfStale();
       return sendJson(res, 200, {
         publicKey: PAYSTACK_PUBLIC_KEY,
         pricing: state.pricing,
-        supportedCurrencies: Object.keys(state.pricing.ratesFromUsd || { USD: 1, NGN: 1600 }),
+        supportedCurrencies: Object.keys(state.pricing.ratesFromUsd || { USD: 1, NGN: state.pricing.usdToNgn || 1364 }),
       });
     }
 
@@ -1182,13 +1297,13 @@ const server = http.createServer(async (req, res) => {
       if (!user) return sendJson(res, 401, { error: 'Sign in required' });
       if (!PAYSTACK_SECRET_KEY) return sendJson(res, 500, { error: 'PAYSTACK_SECRET_KEY is not configured on the server' });
       const body = await readBody(req);
-      const state = await loadPlatformState();
+      const state = await refreshLiveFxRatesIfStale();
       const amountUsd = Math.max(0.5, Number(body.amountUsd || 0));
       const settlement = (state.pricing.settlementCurrency || 'NGN').toUpperCase();
       const bufferMult = 1 + (Number(state.pricing.fxBufferPct || 0) / 100);
       const amountMajor = settlement === 'USD'
         ? Number((amountUsd).toFixed(2))
-        : Math.ceil(amountUsd * bufferMult * Number(state.pricing.usdToNgn || 1600));
+        : Math.ceil(amountUsd * bufferMult * Number(state.pricing.usdToNgn || 1364));
       const amountSubunits = Math.round(amountMajor * 100);
       const reference = `IEC_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
       const psRes = await fetch('https://api.paystack.co/transaction/initialize', {
@@ -3087,14 +3202,92 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { deleted: true, projectId });
     }
 
+    // --- Sandbox Snapshots & Images ---
+    if (req.method === 'GET' && pathname === '/paas/snapshots') {
+      const authUser = await getAuthUser(req);
+      const state = await loadPlatformState();
+      const custom = (state.snapshots || []).filter((s) => !authUser || authUser.role === 'admin' || s.userId === authUser.id);
+      const builtIn = [
+        {
+          id: 'default',
+          name: 'Default Sandbox (Ubuntu + Node/Python)',
+          baseImage: 'n8nio/n8n-sandbox-service-sandbox:latest',
+          description: 'Standard pre-warmed sandbox runtime with bash, Node.js, Python, Git, and curl.',
+          setupScript: '',
+          isDefault: true,
+          createdAt: '2026-12-01T00:00:00.000Z',
+        },
+      ];
+      return sendJson(res, 200, { snapshots: [...builtIn, ...custom] });
+    }
+
+    if (req.method === 'POST' && pathname === '/paas/snapshots') {
+      const authUser = await getAuthUser(req);
+      if (!authUser) return sendJson(res, 401, { error: 'Sign in required' });
+      const body = await readBody(req);
+      const name = String(body.name || '').trim();
+      if (!name) return sendJson(res, 400, { error: 'Snapshot name is required' });
+      const baseImage = String(body.baseImage || 'n8nio/n8n-sandbox-service-sandbox:latest').trim() || 'n8nio/n8n-sandbox-service-sandbox:latest';
+      const setupScript = String(body.setupScript || '').trim();
+      const description = String(body.description || '').trim();
+      const fromSandboxId = String(body.fromSandboxId || '').trim();
+      const snap = {
+        id: 'snap_' + crypto.randomBytes(6).toString('hex'),
+        userId: authUser.id,
+        email: authUser.email,
+        name,
+        baseImage,
+        setupScript,
+        description: description || (fromSandboxId ? `Snapshot template from sandbox ${fromSandboxId.slice(0, 8)}` : 'Custom sandbox image & bootstrap template'),
+        fromSandboxId: fromSandboxId || null,
+        isDefault: false,
+        createdAt: new Date().toISOString(),
+      };
+      const state = await loadPlatformState();
+      if (!Array.isArray(state.snapshots)) state.snapshots = [];
+      state.snapshots.unshift(snap);
+      await savePlatformState(state);
+      return sendJson(res, 201, { snapshot: snap });
+    }
+
+    const snapDelMatch = pathname.match(/^\/paas\/snapshots\/([^/]+)$/);
+    if (snapDelMatch && req.method === 'DELETE') {
+      const authUser = await getAuthUser(req);
+      if (!authUser) return sendJson(res, 401, { error: 'Sign in required' });
+      const snapId = decodeURIComponent(snapDelMatch[1]);
+      if (snapId === 'default') return sendJson(res, 400, { error: 'Cannot delete built-in default snapshot' });
+      const state = await loadPlatformState();
+      const idx = (state.snapshots || []).findIndex((s) => s.id === snapId);
+      if (idx === -1) return sendJson(res, 404, { error: 'Snapshot not found' });
+      if (authUser.role !== 'admin' && state.snapshots[idx].userId !== authUser.id) {
+        return sendJson(res, 403, { error: 'Access denied' });
+      }
+      state.snapshots.splice(idx, 1);
+      await savePlatformState(state);
+      return sendJson(res, 200, { deleted: true, id: snapId });
+    }
+
     if (req.method === 'POST' && pathname === '/paas/postgres') {
-      const pState = await loadPlatformState();
-      const gate = await requirePaidOrAdmin(req, res, { action: 'postgres', amountUsd: pState.pricing.prices.postgres });
-      if (!gate.allowed) return;
       const body = await readBody(req);
       const rawName = (body.name || '').trim();
       const safeSlug = rawName.toLowerCase().replace(/[^a-z0-9-]/g, '');
       if (!safeSlug) return sendJson(res, 400, { error: 'Valid database name is required' });
+      const pgComputePrices = {
+        free: 0,
+        'basic-256mb': 6,
+        'basic-1gb': 19,
+        'basic-2gb': 40,
+        'basic-4gb': 75,
+        'pro-4gb': 100,
+        'pro-8gb': 200,
+        'pro-16gb': 400,
+      };
+      const computePlan = String(body.computePlan || 'basic-256mb').toLowerCase();
+      const computeUsd = pgComputePrices[computePlan] ?? 6;
+      const storageGb = Math.max(0, Number(body.storageGb ?? 15) || 0);
+      const pgAmountUsd = Number((computeUsd + storageGb * 0.3).toFixed(2));
+      const gate = await requirePaidOrAdmin(req, res, { action: 'postgres', amountUsd: pgAmountUsd, deferConsume: true });
+      if (!gate.allowed) return;
       const projects = await dokploy('/api/project.all');
       const targetProj = (projects || []).find((p) => p.projectId === body.projectId) || (projects || []).find((p) => p.name.toLowerCase() === 'iecloudbase') || projects?.[0];
       const envObj = (targetProj?.environments || []).find((e) => e.environmentId === body.environmentId) || targetProj?.environments?.[0];
@@ -3118,18 +3311,36 @@ const server = http.createServer(async (req, res) => {
         }),
       });
       await dokploy('/api/postgres.deploy', { method: 'POST', body: JSON.stringify({ postgresId: pg.postgresId }) });
-      await recordResourceOwnership('services', pg.postgresId, gate.user, { name: rawName, plan: 'postgres', amountUsd: pState.pricing.prices.postgres, paymentRef: gate.payment?.reference });
+      if (gate.consume) await gate.consume(pg.postgresId, rawName);
+      await recordResourceOwnership('services', pg.postgresId, gate.user, {
+        name: rawName,
+        plan: `postgres-${computePlan}`,
+        amountUsd: gate.prePaidSub ? 0 : pgAmountUsd,
+        paymentRef: gate.payment?.reference,
+      });
       return sendJson(res, 201, { postgres: pg });
     }
 
     if (req.method === 'POST' && pathname === '/paas/redis') {
-      const pState = await loadPlatformState();
-      const gate = await requirePaidOrAdmin(req, res, { action: 'redis', amountUsd: pState.pricing.prices.redis });
-      if (!gate.allowed) return;
       const body = await readBody(req);
       const rawName = (body.name || '').trim();
       const safeSlug = rawName.toLowerCase().replace(/[^a-z0-9-]/g, '');
       if (!safeSlug) return sendJson(res, 400, { error: 'Valid Key Value name is required' });
+      const kvComputePrices = {
+        free: 0,
+        '256mb': 10,
+        '1g': 20,
+        '3g': 60,
+        '5g': 100,
+        '10g': 200,
+        '20g': 350,
+        '40g': 600,
+        '50g': 750,
+      };
+      const computePlan = String(body.computePlan || '256mb').toLowerCase();
+      const kvAmountUsd = kvComputePrices[computePlan] ?? 10;
+      const gate = await requirePaidOrAdmin(req, res, { action: 'redis', amountUsd: kvAmountUsd, deferConsume: true });
+      if (!gate.allowed) return;
       const projects = await dokploy('/api/project.all');
       const targetProj = (projects || []).find((p) => p.projectId === body.projectId) || (projects || []).find((p) => p.name.toLowerCase() === 'iecloudbase') || projects?.[0];
       const envObj = (targetProj?.environments || []).find((e) => e.environmentId === body.environmentId) || targetProj?.environments?.[0];
@@ -3146,7 +3357,13 @@ const server = http.createServer(async (req, res) => {
         }),
       });
       await dokploy('/api/redis.deploy', { method: 'POST', body: JSON.stringify({ redisId: rd.redisId }) });
-      await recordResourceOwnership('services', rd.redisId, gate.user, { name: rawName, plan: 'redis', amountUsd: pState.pricing.prices.redis, paymentRef: gate.payment?.reference });
+      if (gate.consume) await gate.consume(rd.redisId, rawName);
+      await recordResourceOwnership('services', rd.redisId, gate.user, {
+        name: rawName,
+        plan: `redis-${computePlan}`,
+        amountUsd: gate.prePaidSub ? 0 : kvAmountUsd,
+        paymentRef: gate.payment?.reference,
+      });
       return sendJson(res, 201, { redis: rd });
     }
 

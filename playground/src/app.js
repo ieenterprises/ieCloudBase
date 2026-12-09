@@ -86,7 +86,7 @@ const VIEW_TITLES = {
   email: 'Email Hosting',
   webmail: 'Webmail Inbox',
   apikeys: 'API Keys',
-  billing: 'Billing & Revenue',
+  billing: 'Billing & Account',
   snapshots: 'Snapshots',
 };
 
@@ -136,6 +136,8 @@ function switchView(viewName) {
     loadHostedApps();
   } else if (viewName === 'billing') {
     loadBillingOverview();
+  } else if (viewName === 'snapshots') {
+    loadSnapshotsView();
   }
 }
 
@@ -717,6 +719,9 @@ async function createSandboxFromOptions(options, meta = null) {
     if (envEntries.length > 0) {
       const envContent = envEntries.map(([k, v]) => `${k}=${v}`).join('\n') + '\n';
       await getClient().writeFile(sb.id, '/home/user/.env', envContent).catch(() => {});
+    }
+    if (meta.setupScript) {
+      await getClient().exec(sb.id, 'bash', ['-lc', meta.setupScript]).catch(() => {});
     }
   }
 
@@ -1755,13 +1760,14 @@ function promptPaystackPayment({ action, amountUsd, description }) {
     const closeBtn = $('#ps-modal-close');
     if (!modal || !payBtn) return reject(new Error('Payment modal unavailable'));
 
-    const buf = 1 + (Number(platformBillingConfig?.pricing?.fxBufferPct || 4) / 100);
-    const ngnRate = Number(platformBillingConfig?.pricing?.usdToNgn || 1600);
+    const bufPct = Number(platformBillingConfig?.pricing?.fxBufferPct ?? 4);
+    const buf = 1 + (bufPct / 100);
+    const ngnRate = Number(platformBillingConfig?.pricing?.usdToNgn || 1364);
     const ngnTotal = Math.ceil(Number(amountUsd || 0) * buf * ngnRate);
 
     if (descEl) descEl.textContent = description || action || 'ieCloudbase Service';
     if (usdEl) usdEl.textContent = `USD Price: $${Number(amountUsd || 0).toFixed(2)} (${formatLocalMoney(amountUsd)} est.)`;
-    if (localEl) localEl.textContent = `Paystack Charge: ₦${ngnTotal.toLocaleString()} (NGN)`;
+    if (localEl) localEl.textContent = `Paystack Charge: ₦${ngnTotal.toLocaleString()} (NGN) · Live Rate: $1 = ₦${ngnRate.toLocaleString()} (+${bufPct}% FX buffer)`;
     if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
     payBtn.disabled = false;
     payBtn.textContent = 'Pay with Paystack';
@@ -1898,7 +1904,14 @@ async function loadBillingOverview() {
     const subs = data.subscriptions || [];
     if (subsBox) {
       subsBox.innerHTML = subs.length
-        ? subs.map((s) => `<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 0;border-bottom:1px solid #f1f5f9;"><div><strong>${s.resourceName}</strong> (${s.plan}) · <span style="color:var(--text-muted);">${s.email}</span></div><div style="display:flex;align-items:center;gap:8px;"><span><strong>$${Number(s.amountUsd || 0).toFixed(2)}</strong> (${formatLocalMoney(s.amountUsd)}) · <span class="badge ${s.status === 'active' ? 'badge-running' : 'badge-stopped'}">${s.status}</span> · Paid until ${new Date(s.paidUntil).toLocaleDateString()}</span><button type="button" class="btn btn-danger-ghost btn-sm cancel-sub-btn" data-sub-id="${s.id}" style="padding:3px 9px;font-size:11.5px;">Cancel</button></div></div>`).join('')
+        ? subs.map((s) => {
+            const slotBadge = s.resourceKind === 'plans'
+              ? (s.boundResourceId
+                  ? `<span style="background:#e0f2fe;color:#0369a1;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;">In use: ${escapeHtml(s.boundResourceName || s.boundResourceId)}</span>`
+                  : `<span style="background:#dcfce7;color:#166534;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;">Available slot ($0 at next create)</span>`)
+              : '';
+            return `<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 0;border-bottom:1px solid #f1f5f9;"><div><strong>${escapeHtml(s.resourceName)}</strong> (${escapeHtml(s.plan)}) · <span style="color:var(--text-muted);">${escapeHtml(s.email)}</span> ${slotBadge}</div><div style="display:flex;align-items:center;gap:8px;"><span><strong>$${Number(s.amountUsd || 0).toFixed(2)}</strong> (${formatLocalMoney(s.amountUsd)}) · <span class="badge ${s.status === 'active' ? 'badge-running' : 'badge-stopped'}">${s.status}</span> · Paid until ${new Date(s.paidUntil).toLocaleDateString()}</span><button type="button" class="btn btn-danger-ghost btn-sm cancel-sub-btn" data-sub-id="${s.id}" style="padding:3px 9px;font-size:11.5px;">Cancel</button></div></div>`;
+          }).join('')
         : 'No paid subscriptions yet.';
       subsBox.querySelectorAll('.cancel-sub-btn').forEach((btn) => {
         btn.addEventListener('click', async () => {
@@ -2000,6 +2013,134 @@ $('#billing-save-pricing-btn')?.addEventListener('click', async () => {
     setStatus('Pricing & FX settings saved', 'connected');
     await loadBillingOverview();
   } catch (e) { setStatus(e.message, 'error'); }
+});
+
+// ============================================================================
+// --- SANDBOX SNAPSHOTS & IMAGES ---
+// ============================================================================
+let cachedSnapshotsList = [];
+
+async function loadSnapshotsView() {
+  const tbody = $('#snapshots-tbody');
+  const sbSelect = $('#snap-from-sb-select');
+  try {
+    const data = await resellerFetch('/paas/snapshots');
+    cachedSnapshotsList = data.snapshots || [];
+
+    if (drawerSnapshotSelect) {
+      drawerSnapshotSelect.innerHTML = cachedSnapshotsList
+        .map((s) => `<option value="${escapeHtml(s.isDefault ? 'default' : s.name)}">${escapeHtml(s.name)}</option>`)
+        .join('');
+    }
+
+    if (sbSelect) {
+      const running = (sandboxesCache || []).filter((s) => s.status === 'running');
+      sbSelect.innerHTML = `<option value="">— Custom Image / Template —</option>` +
+        running.map((s) => {
+          const m = sandboxMetaMap[s.id] || {};
+          return `<option value="${escapeHtml(s.id)}">${escapeHtml(m.name || s.id.slice(0, 12))} (${escapeHtml(s.id.slice(0, 8))})</option>`;
+        }).join('');
+    }
+
+    if (tbody) {
+      if (!cachedSnapshotsList.length) {
+        tbody.innerHTML = `<tr><td colspan="5"><div class="empty-box"><p>No snapshots or images yet.</p></div></td></tr>`;
+        return;
+      }
+      tbody.innerHTML = cachedSnapshotsList.map((s) => `
+        <tr>
+          <td><strong>${escapeHtml(s.name)}</strong> ${s.isDefault ? '<span class="badge badge-running" style="margin-left:6px;">Default</span>' : ''}</td>
+          <td><code style="font-size:12px;">${escapeHtml(s.baseImage)}</code></td>
+          <td style="font-size:12.5px; color:var(--text-secondary);">
+            <div>${escapeHtml(s.description || '')}</div>
+            ${s.setupScript ? `<code style="display:block; margin-top:4px; font-size:11px; color:#0f172a; background:#f8fafc; padding:3px 6px; border-radius:4px;">${escapeHtml(s.setupScript)}</code>` : ''}
+          </td>
+          <td style="font-size:12px; color:var(--text-muted);">${s.createdAt ? new Date(s.createdAt).toLocaleDateString() : 'Built-in'}</td>
+          <td style="text-align:right; white-space:nowrap;">
+            <button type="button" class="btn btn-primary btn-sm snap-launch-btn" data-snap-id="${escapeHtml(s.id)}">Launch Sandbox</button>
+            ${s.isDefault ? '' : `<button type="button" class="btn btn-danger-ghost btn-sm snap-del-btn" data-snap-id="${escapeHtml(s.id)}" style="margin-left:6px;">Delete</button>`}
+          </td>
+        </tr>
+      `).join('');
+
+      tbody.querySelectorAll('.snap-launch-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const snap = cachedSnapshotsList.find((x) => x.id === btn.dataset.snapId);
+          if (!snap) return;
+          btn.disabled = true;
+          btn.textContent = 'Launching...';
+          try {
+            await createSandboxFromOptions(
+              { egress: 'public', ephemeral: false },
+              {
+                name: `${snap.name.toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 20)}-${Math.random().toString(36).slice(2, 6)}`,
+                snapshot: snap.isDefault ? 'iesandbox/sandbox:latest' : snap.name,
+                setupScript: snap.setupScript || '',
+              },
+            );
+            switchView('sandboxes');
+          } catch (err) {
+            setStatus(`Launch from snapshot failed: ${err.message}`, 'error');
+          } finally {
+            btn.disabled = false;
+            btn.textContent = 'Launch Sandbox';
+          }
+        });
+      });
+
+      tbody.querySelectorAll('.snap-del-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          if (!window.confirm('Delete this snapshot template?')) return;
+          try {
+            await resellerFetch(`/paas/snapshots/${encodeURIComponent(btn.dataset.snapId)}`, { method: 'DELETE' });
+            setStatus('Snapshot deleted', 'connected');
+            await loadSnapshotsView();
+          } catch (err) {
+            setStatus(err.message, 'error');
+          }
+        });
+      });
+    }
+  } catch (e) {
+    if (tbody) tbody.innerHTML = `<tr><td colspan="5"><div class="empty-box"><p>${escapeHtml(e.message)}</p></div></td></tr>`;
+  }
+}
+
+$('#snap-refresh-btn')?.addEventListener('click', () => loadSnapshotsView());
+$('#snap-open-create-btn')?.addEventListener('click', () => {
+  const card = $('#snap-create-card');
+  if (card) card.style.display = card.style.display === 'none' ? 'block' : 'none';
+});
+$('#snap-cancel-btn')?.addEventListener('click', () => {
+  if ($('#snap-create-card')) $('#snap-create-card').style.display = 'none';
+});
+$('#snap-save-btn')?.addEventListener('click', async () => {
+  const name = ($('#snap-name-inp')?.value || '').trim();
+  if (!name) return setStatus('Snapshot name is required', 'error');
+  const btn = $('#snap-save-btn');
+  btn.disabled = true;
+  try {
+    await resellerFetch('/paas/snapshots', {
+      method: 'POST',
+      body: JSON.stringify({
+        name,
+        fromSandboxId: $('#snap-from-sb-select')?.value || '',
+        baseImage: ($('#snap-image-inp')?.value || '').trim(),
+        description: ($('#snap-desc-inp')?.value || '').trim(),
+        setupScript: ($('#snap-script-inp')?.value || '').trim(),
+      }),
+    });
+    if ($('#snap-name-inp')) $('#snap-name-inp').value = '';
+    if ($('#snap-desc-inp')) $('#snap-desc-inp').value = '';
+    if ($('#snap-script-inp')) $('#snap-script-inp').value = '';
+    if ($('#snap-create-card')) $('#snap-create-card').style.display = 'none';
+    setStatus(`Saved snapshot: ${name}`, 'connected');
+    await loadSnapshotsView();
+  } catch (e) {
+    setStatus(e.message, 'error');
+  } finally {
+    btn.disabled = false;
+  }
 });
 
 function getPlatformPlansList() {
@@ -2170,7 +2311,22 @@ function renderPlanCardsGrid(containerId, isLanding = false) {
 
   const applyUserSession = (user) => {
     platformCurrentUser = user;
-    document.body.classList.toggle('is-admin', user?.role === 'admin');
+    const isAdmin = user?.role === 'admin';
+    document.body.classList.toggle('is-admin', isAdmin);
+    const billingLabel = isAdmin ? 'Billing & Revenue' : 'Billing & Account';
+    VIEW_TITLES.billing = billingLabel;
+    const navBilling = document.querySelector('.nav-item[data-view="billing"]');
+    if (navBilling) {
+      navBilling.title = billingLabel;
+      const sp = navBilling.querySelector('span');
+      if (sp) sp.textContent = billingLabel;
+    }
+    if ($('#billing-page-title')) {
+      $('#billing-page-title').textContent = isAdmin ? 'Billing & Revenue' : 'Billing & Account';
+    }
+    if (document.querySelector('.nav-item[data-view="billing"].active') && $('#topbar-view')) {
+      $('#topbar-view').textContent = billingLabel;
+    }
     if (landingScreen) landingScreen.style.display = 'none';
     if (authScreen) authScreen.style.display = 'none';
     if (topControls) topControls.style.display = 'flex';

@@ -2276,9 +2276,9 @@
           <span>API Keys</span>
           <span class="nav-pill" id="nav-keys-count">0</span>
         </li>
-        <li class="nav-item" data-view="billing" title="Billing &amp; Revenue">
+        <li class="nav-item" data-view="billing" title="Billing &amp; Account">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
-          <span>Billing &amp; Revenue</span>
+          <span>Billing &amp; Account</span>
         </li>
       </ul>
     </div>
@@ -5615,12 +5615,67 @@ YOUR_HOSTNAME</pre>
       </div>
     </div>
 
-    <!-- VIEW 8: SNAPSHOTS (Upcoming) -->
+    <!-- VIEW 8: SNAPSHOTS & IMAGES -->
     <section id="view-snapshots" class="view-container">
       <div class="page-body">
-        <div class="coming-card">
-          <h3>Snapshots &amp; Images (Upcoming)</h3>
-          <p>Manage container images and snapshots for ieSandbox.</p>
+        <div class="page-header" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+          <div>
+            <h1 style="margin:0; font-size:22px;">Snapshots &amp; Images</h1>
+            <p style="margin:4px 0 0; font-size:13px; color:var(--text-secondary);">Save reusable Sandbox templates, custom Docker images, and pre-installed packages to launch new sandboxes in seconds.</p>
+          </div>
+          <div style="display:flex; gap:8px;">
+            <button type="button" class="btn btn-secondary btn-sm" id="snap-refresh-btn">Refresh</button>
+            <button type="button" class="btn btn-primary btn-sm" id="snap-open-create-btn">+ Create Snapshot / Image</button>
+          </div>
+        </div>
+
+        <div id="snap-create-card" class="dom-card" style="display:none; margin-bottom:16px;">
+          <h3 style="margin:0 0 10px; font-size:15px;">Create Snapshot / Image Template</h3>
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
+            <div class="form-group" style="margin:0;">
+              <label for="snap-name-inp">Snapshot Name</label>
+              <input type="text" id="snap-name-inp" class="input" placeholder="e.g. nextjs-node22-env" />
+            </div>
+            <div class="form-group" style="margin:0;">
+              <label for="snap-from-sb-select">Clone From Running Sandbox (optional)</label>
+              <select id="snap-from-sb-select" class="select" style="width:100%;">
+                <option value="">— Custom Image / Template —</option>
+              </select>
+            </div>
+            <div class="form-group" style="margin:0;">
+              <label for="snap-image-inp">Base Docker Image</label>
+              <input type="text" id="snap-image-inp" class="input" value="n8nio/n8n-sandbox-service-sandbox:latest" />
+            </div>
+          </div>
+          <div class="form-group" style="margin-top:12px;">
+            <label for="snap-desc-inp">Description</label>
+            <input type="text" id="snap-desc-inp" class="input" placeholder="e.g. Pre-configured Node 22 + TypeScript + PostgreSQL client" />
+          </div>
+          <div class="form-group" style="margin-top:10px;">
+            <label for="snap-script-inp">Bootstrap / Setup Commands (optional — runs automatically on sandbox launch)</label>
+            <textarea id="snap-script-inp" class="input" rows="3" placeholder="e.g. npm install -g typescript tsx&#10;pip install fastapi uvicorn" style="font-family:var(--mono); font-size:12px;"></textarea>
+          </div>
+          <div style="display:flex; gap:8px; margin-top:12px;">
+            <button type="button" class="btn btn-primary btn-sm" id="snap-save-btn">Save Snapshot</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="snap-cancel-btn">Cancel</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>NAME</th>
+                <th>BASE IMAGE</th>
+                <th>DESCRIPTION / BOOTSTRAP</th>
+                <th>CREATED</th>
+                <th style="text-align:right;">ACTIONS</th>
+              </tr>
+            </thead>
+            <tbody id="snapshots-tbody">
+              <tr><td colspan="5"><div class="empty-box"><p>Loading snapshots...</p></div></td></tr>
+            </tbody>
+          </table>
         </div>
       </div>
     </section>
@@ -5630,7 +5685,7 @@ YOUR_HOSTNAME</pre>
       <div class="page-body">
         <div class="page-header" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
           <div>
-            <h1 style="margin:0; font-size:22px;">Billing, Subscriptions &amp; Pricing</h1>
+            <h1 id="billing-page-title" style="margin:0; font-size:22px;">Billing &amp; Account</h1>
             <p style="margin:4px 0 0; font-size:13px; color:var(--text-secondary);">Paystack-powered billing, multi-currency display, and automated subscription governance.</p>
           </div>
           <button type="button" class="btn btn-secondary btn-sm" id="billing-refresh-btn">Refresh</button>
