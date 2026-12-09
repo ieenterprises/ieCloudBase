@@ -14,10 +14,17 @@
       if (h === 'mail.iecloudbase.com' || h === 'webmail.iecloudbase.com' || q) {
         document.documentElement.classList.add('standalone-mail-mode');
         document.title = 'ieCloudbase Mail';
+      } else {
+        var sp = new URLSearchParams(window.location.search);
+        if (!localStorage.getItem('iecloudbase-auth-token') || sp.get('verifyToken') || sp.get('resetToken')) {
+          document.documentElement.classList.add('auth-boot-hidden');
+        }
       }
     })();
   </script>
   <style>
+    html.auth-boot-hidden .sidebar,
+    html.auth-boot-hidden .main { display: none !important; }
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
     :root {

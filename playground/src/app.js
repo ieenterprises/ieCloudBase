@@ -2339,6 +2339,7 @@ function renderPlanCardsGrid(containerId, isLanding = false) {
 
   const applyUserSession = (user) => {
     platformCurrentUser = user;
+    document.documentElement.classList.remove('auth-boot-hidden');
     const isAdmin = user?.role === 'admin';
     document.body.classList.toggle('is-admin', isAdmin);
     const billingLabel = isAdmin ? 'Billing & Revenue' : 'Billing & Account';
@@ -2567,6 +2568,7 @@ function renderPlanCardsGrid(containerId, isLanding = false) {
     platformAuthToken = '';
     platformCurrentUser = null;
     document.body.classList.remove('is-admin');
+    document.documentElement.classList.add('auth-boot-hidden');
     localStorage.removeItem('iecloudbase-auth-token');
     if (topControls) topControls.style.display = 'none';
     if ($('#sidebar-auth-footer')) $('#sidebar-auth-footer').style.display = 'none';
