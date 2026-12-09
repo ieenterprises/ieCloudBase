@@ -3211,7 +3211,7 @@ const server = http.createServer(async (req, res) => {
         {
           id: 'default',
           name: 'Default Sandbox (Ubuntu + Node/Python)',
-          baseImage: 'n8nio/n8n-sandbox-service-sandbox:latest',
+          baseImage: 'iecloudbase/iesandbox:latest',
           description: 'Standard pre-warmed sandbox runtime with bash, Node.js, Python, Git, and curl.',
           setupScript: '',
           isDefault: true,
@@ -3227,7 +3227,7 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req);
       const name = String(body.name || '').trim();
       if (!name) return sendJson(res, 400, { error: 'Snapshot name is required' });
-      const baseImage = String(body.baseImage || 'n8nio/n8n-sandbox-service-sandbox:latest').trim() || 'n8nio/n8n-sandbox-service-sandbox:latest';
+      const baseImage = String(body.baseImage || 'iecloudbase/iesandbox:latest').trim() || 'iecloudbase/iesandbox:latest';
       const setupScript = String(body.setupScript || '').trim();
       const description = String(body.description || '').trim();
       const fromSandboxId = String(body.fromSandboxId || '').trim();

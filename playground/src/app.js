@@ -2026,6 +2026,8 @@ async function loadSnapshotsView() {
   try {
     const data = await resellerFetch('/paas/snapshots');
     cachedSnapshotsList = data.snapshots || [];
+    if ($('#snap-table-count')) $('#snap-table-count').textContent = String(cachedSnapshotsList.length);
+    if ($('#snap-footer-count')) $('#snap-footer-count').textContent = `${cachedSnapshotsList.length} of ${cachedSnapshotsList.length} snapshot(s)`;
 
     if (drawerSnapshotSelect) {
       drawerSnapshotSelect.innerHTML = cachedSnapshotsList
@@ -2107,6 +2109,16 @@ async function loadSnapshotsView() {
 }
 
 $('#snap-refresh-btn')?.addEventListener('click', () => loadSnapshotsView());
+$('#sb-copy-url-btn')?.addEventListener('click', async () => {
+  const url = ($('#sb-public-api-url')?.textContent || 'https://sandbox.iecloudbase.com').trim();
+  const btn = $('#sb-copy-url-btn');
+  try { await navigator.clipboard.writeText(url); } catch {}
+  if (btn) {
+    btn.textContent = 'Copied!';
+    setTimeout(() => { btn.textContent = 'Copy URL'; }, 1800);
+  }
+  setStatus(`Copied ieSandbox API URL: ${url}`, 'connected');
+});
 $('#snap-open-create-btn')?.addEventListener('click', () => {
   const card = $('#snap-create-card');
   if (card) card.style.display = card.style.display === 'none' ? 'block' : 'none';
@@ -2326,6 +2338,15 @@ function renderPlanCardsGrid(containerId, isLanding = false) {
     }
     if (document.querySelector('.nav-item[data-view="billing"].active') && $('#topbar-view')) {
       $('#topbar-view').textContent = billingLabel;
+    }
+    const isStandaloneMail = document.body.classList.contains('standalone-mail-mode') || document.documentElement.classList.contains('standalone-mail-mode');
+    const allowConsoleWmSignup = isAdmin || isStandaloneMail;
+    if ($('#wm-auth-tabs')) $('#wm-auth-tabs').style.display = allowConsoleWmSignup ? 'flex' : 'none';
+    if ($('#wm-portal-signup-hint')) $('#wm-portal-signup-hint').style.display = allowConsoleWmSignup ? 'none' : 'block';
+    if (!allowConsoleWmSignup) {
+      if ($('#wm-signin-form')) $('#wm-signin-form').style.display = 'block';
+      if ($('#wm-signup-form')) $('#wm-signup-form').style.display = 'none';
+      if ($('#wm-auth-subtitle')) $('#wm-auth-subtitle').textContent = 'Sign in with your business domain or @iecloudbase.com mailbox';
     }
     if (landingScreen) landingScreen.style.display = 'none';
     if (authScreen) authScreen.style.display = 'none';
@@ -3967,12 +3988,28 @@ function openEmailDrawer() {
   setEmailDrawerPurpose('mailbox');
   drawerGroupMembers = [];
   renderDrawerGroupMembers();
-  if (selectedMailDomain && selectedMailDomain !== 'iecloudbase.com') {
+  const isAdmin = platformCurrentUser?.role === 'admin';
+  const freeBtn = $('#email-free-mode-btn');
+  const portalHint = $('#email-personal-portal-hint');
+  if (freeBtn) freeBtn.style.display = isAdmin ? '' : 'none';
+  if (portalHint) portalHint.style.display = isAdmin ? 'none' : 'block';
+
+  if (!isAdmin || (selectedMailDomain && selectedMailDomain !== 'iecloudbase.com')) {
     emailDrawerMode = 'business';
     emailModeButtons.forEach((b) => b.classList.toggle('active', b.dataset.emode === 'business'));
     emailCustomDomainGroup.style.display = 'block';
     emailAutodnsGroup.style.display = 'block';
-    emailCustomDomainInput.value = selectedMailDomain;
+    if (selectedMailDomain && selectedMailDomain !== 'iecloudbase.com') {
+      emailCustomDomainInput.value = selectedMailDomain;
+    } else if (!isAdmin && Array.isArray(mailDomains) && mailDomains.length > 0) {
+      const customDom = mailDomains.find((d) => d.name && d.name.toLowerCase() !== 'iecloudbase.com');
+      if (customDom) emailCustomDomainInput.value = customDom.name;
+    }
+  } else {
+    emailDrawerMode = 'free';
+    emailModeButtons.forEach((b) => b.classList.toggle('active', b.dataset.emode === 'free'));
+    emailCustomDomainGroup.style.display = 'none';
+    emailAutodnsGroup.style.display = 'none';
   }
   updateEmailPreview();
   emailDrawerBackdrop.classList.add('open');
@@ -4282,7 +4319,9 @@ async function wmSignIn(email, password) {
   if (!tabIn || !tabUp || !formIn || !formUp) return;
 
   function setAuthMode(mode) {
-    const isUp = mode === 'signup';
+    const isStandaloneMail = document.body.classList.contains('standalone-mail-mode') || document.documentElement.classList.contains('standalone-mail-mode');
+    const allowSignup = platformCurrentUser?.role === 'admin' || isStandaloneMail;
+    const isUp = allowSignup && mode === 'signup';
     tabIn.classList.toggle('active', !isUp);
     tabUp.classList.toggle('active', isUp);
     formIn.style.display = isUp ? 'none' : 'block';
@@ -9265,3 +9304,138 @@ function renderRecSettings() {
     </div>
   `;
 }
+
+// ============================================================================
+// --- 3D ANIMATED LANDING BACKGROUND ---
+// ============================================================================
+(function initLanding3DBackground() {
+  const canvas = document.getElementById('lp-3d-bg');
+  const landing = document.getElementById('platform-landing-screen');
+  if (!canvas || !landing) return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  let w = 0;
+  let h = 0;
+  let mx = 0;
+  let my = 0;
+  let t = 0;
+
+  const resize = () => {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    w = window.innerWidth;
+    h = window.innerHeight;
+    canvas.width = Math.floor(w * dpr);
+    canvas.height = Math.floor(h * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  };
+  resize();
+  window.addEventListener('resize', resize);
+  landing.addEventListener('mousemove', (e) => {
+    mx = (e.clientX / Math.max(1, w) - 0.5) * 0.6;
+    my = (e.clientY / Math.max(1, h) - 0.5) * 0.6;
+  });
+
+  // 3D cloud-node points
+  const nodes = Array.from({ length: 54 }, () => ({
+    x: (Math.random() - 0.5) * 900,
+    y: (Math.random() - 0.5) * 560,
+    z: (Math.random() - 0.5) * 600,
+    vx: (Math.random() - 0.5) * 0.28,
+    vy: (Math.random() - 0.5) * 0.22,
+    vz: (Math.random() - 0.5) * 0.28,
+    r: 1.8 + Math.random() * 2.2,
+  }));
+
+  // 3D icosahedron wireframe vertices & edges
+  const phi = (1 + Math.sqrt(5)) / 2;
+  const icoRaw = [
+    [-1, phi, 0], [1, phi, 0], [-1, -phi, 0], [1, -phi, 0],
+    [0, -1, phi], [0, 1, phi], [0, -1, -phi], [0, 1, -phi],
+    [phi, 0, -1], [phi, 0, 1], [-phi, 0, -1], [-phi, 0, 1],
+  ].map(([x, y, z]) => ({ x: x * 135, y: y * 135, z: z * 135 }));
+  const icoEdges = [];
+  for (let i = 0; i < icoRaw.length; i++) {
+    for (let j = i + 1; j < icoRaw.length; j++) {
+      const dx = icoRaw[i].x - icoRaw[j].x;
+      const dy = icoRaw[i].y - icoRaw[j].y;
+      const dz = icoRaw[i].z - icoRaw[j].z;
+      if (Math.hypot(dx, dy, dz) < 285) icoEdges.push([i, j]);
+    }
+  }
+
+  const project = (x, y, z, rx, ry) => {
+    const cy = Math.cos(ry);
+    const sy = Math.sin(ry);
+    const cx = Math.cos(rx);
+    const sx = Math.sin(rx);
+    const x1 = x * cy - z * sy;
+    const z1 = x * sy + z * cy;
+    const y2 = y * cx - z1 * sx;
+    const z2 = y * sx + z1 * cx + 700;
+    const scale = 620 / Math.max(120, z2);
+    return { x: w * 0.5 + x1 * scale, y: h * 0.42 + y2 * scale, scale, z: z2 };
+  };
+
+  const frame = () => {
+    if (landing.style.display !== 'none') {
+      t += 0.0045;
+      ctx.clearRect(0, 0, w, h);
+
+      const ry = t + mx * 0.55;
+      const rx = Math.sin(t * 0.7) * 0.25 + my * 0.45;
+
+      // Draw subtle 3D wireframe polyhedron
+      const icoProj = icoRaw.map((v) => project(v.x, v.y, v.z, rx * 1.1, ry * 1.2));
+      ctx.lineWidth = 1;
+      for (const [a, b] of icoEdges) {
+        const pa = icoProj[a];
+        const pb = icoProj[b];
+        ctx.strokeStyle = 'rgba(37, 99, 235, 0.11)';
+        ctx.beginPath();
+        ctx.moveTo(pa.x, pa.y);
+        ctx.lineTo(pb.x, pb.y);
+        ctx.stroke();
+      }
+
+      // Move & project 3D cloud nodes
+      const projNodes = nodes.map((n) => {
+        n.x += n.vx; n.y += n.vy; n.z += n.vz;
+        if (Math.abs(n.x) > 460) n.vx *= -1;
+        if (Math.abs(n.y) > 290) n.vy *= -1;
+        if (Math.abs(n.z) > 310) n.vz *= -1;
+        return { ...project(n.x, n.y, n.z, rx * 0.5, ry * 0.7), r: n.r };
+      });
+
+      // Connect nearby nodes in 3D screen space
+      for (let i = 0; i < projNodes.length; i++) {
+        const a = projNodes[i];
+        for (let j = i + 1; j < projNodes.length; j++) {
+          const b = projNodes[j];
+          const dist = Math.hypot(a.x - b.x, a.y - b.y);
+          if (dist < 145) {
+            const alpha = (1 - dist / 145) * 0.18;
+            ctx.strokeStyle = `rgba(99, 102, 241, ${alpha.toFixed(3)})`;
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+            ctx.lineTo(b.x, b.y);
+            ctx.stroke();
+          }
+        }
+      }
+
+      // Draw glowing 3D nodes
+      for (const p of projNodes) {
+        const rad = Math.max(1.2, p.r * p.scale);
+        const alpha = Math.min(0.6, Math.max(0.15, p.scale * 0.45));
+        ctx.fillStyle = `rgba(37, 99, 235, ${alpha.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+})();
