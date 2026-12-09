@@ -1119,7 +1119,80 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { status: 'ok', mode: API_BASE.includes('dev') ? 'test' : 'production', markupUsd: MARKUP_USD, database: dbPool ? 'postgres' : 'local-json' });
     }
 
-    // --- Platform Authentication (Sign Up / Sign In / Admin Free Access) ---
+    // --- Platform Authentication (Sign Up / Sign In / Email Verification / Password Reset) ---
+    const SYSTEM_MAIL_USER = process.env.SYSTEM_MAIL_USER || 'noreply@iecloudbase.com';
+    const SYSTEM_MAIL_PASS = process.env.SYSTEM_MAIL_PASS || '4Ada5ake@';
+    const IECLOUDBASE_LOGO_URL = 'https://raw.githubusercontent.com/ieenterprises/logo/main/Company%20Logo%203.png';
+
+    async function sendSystemBrandedEmail({ to, subject, heading, introHtml, ctaLabel, ctaUrl, footerText }) {
+      const { auth, accountId } = await userJmapSession(SYSTEM_MAIL_USER, SYSTEM_MAIL_PASS);
+      const setupResp = await userJmapCall(
+        auth,
+        [
+          ['Mailbox/get', { accountId }, 'm0'],
+          ['Identity/get', { accountId }, 'i0'],
+        ],
+        ['urn:ietf:params:jmap:submission'],
+      );
+      const folders = setupResp[0]?.[1]?.list || [];
+      const sentBox = folders.find((f) => f.role === 'sent') || folders[0];
+      const identities = setupResp[1]?.[1]?.list || [];
+      const identityId = identities[0]?.id;
+      const htmlBody = `
+        <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f8fafc;padding:32px 16px;color:#0f172a;">
+          <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden;box-shadow:0 8px 24px rgba(15,23,42,0.06);">
+            <div style="padding:22px 28px;border-bottom:1px solid #f1f5f9;display:flex;align-items:center;gap:12px;">
+              <img src="${IECLOUDBASE_LOGO_URL}" alt="ieCloudbase" style="width:40px;height:40px;border-radius:50%;object-fit:contain;border:1px solid #e2e8f0;" />
+              <div>
+                <div style="font-size:17px;font-weight:800;color:#0f172a;">ieCloudbase</div>
+                <div style="font-size:12px;color:#64748b;">Cloud Platform · ieEnterprises</div>
+              </div>
+            </div>
+            <div style="padding:26px 28px;">
+              <h2 style="margin:0 0 12px;font-size:20px;font-weight:800;color:#0f172a;">${heading}</h2>
+              <div style="font-size:14px;line-height:1.6;color:#334155;">${introHtml}</div>
+              ${ctaLabel && ctaUrl ? `<div style="margin:24px 0;"><a href="${ctaUrl}" style="display:inline-block;background:#0f172a;color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;padding:12px 22px;border-radius:8px;">${ctaLabel}</a></div>` : ''}
+              ${ctaUrl ? `<div style="font-size:12px;color:#64748b;word-break:break-all;">Or copy and paste this link: <a href="${ctaUrl}" style="color:#2563eb;">${ctaUrl}</a></div>` : ''}
+            </div>
+            <div style="padding:14px 28px;background:#f8fafc;border-top:1px solid #f1f5f9;font-size:12px;color:#64748b;">
+              ${footerText || 'Sent by ieCloudbase (noreply@iecloudbase.com). If you did not request this email, you can safely ignore it.'}
+            </div>
+          </div>
+        </div>`;
+      const plainText = `${heading}\n\n${introHtml.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()}${ctaUrl ? `\n\n${ctaLabel}: ${ctaUrl}` : ''}`;
+      const emailCreateObj = {
+        from: [{ name: 'ieCloudbase', email: SYSTEM_MAIL_USER }],
+        to: [{ email: to.toLowerCase() }],
+        subject,
+        keywords: { $seen: true },
+        mailboxIds: sentBox ? { [sentBox.id]: true } : {},
+        bodyValues: {
+          textPart: { value: plainText, charset: 'utf-8' },
+          htmlPart: { value: htmlBody, charset: 'utf-8' },
+        },
+        textBody: [{ partId: 'textPart', type: 'text/plain' }],
+        htmlBody: [{ partId: 'htmlPart', type: 'text/html' }],
+      };
+      const sendResp = await userJmapCall(
+        auth,
+        [
+          ['Email/set', { accountId, create: { e1: emailCreateObj } }, 's0'],
+          ['EmailSubmission/set', { accountId, create: { sub1: { emailId: '#e1', ...(identityId ? { identityId } : {}) } } }, 's1'],
+        ],
+        ['urn:ietf:params:jmap:submission'],
+      );
+      const notCreated = sendResp[1]?.[1]?.notCreated || sendResp[0]?.[1]?.notCreated;
+      if (notCreated && Object.keys(notCreated).length > 0) {
+        throw new Error(JSON.stringify(notCreated));
+      }
+    }
+
+    function getAppPublicOrigin(req, body) {
+      const candidate = String(body?.appUrl || req.headers.origin || '').trim().replace(/\/+$/, '');
+      if (candidate.startsWith('http://') || candidate.startsWith('https://')) return candidate;
+      return 'https://iecloudbase.apps.iecloudbase.com';
+    }
+
     if (req.method === 'POST' && pathname === '/auth/signup') {
       const body = await readBody(req);
       const email = String(body.email || '').trim().toLowerCase();
@@ -1131,19 +1204,148 @@ const server = http.createServer(async (req, res) => {
       if (state.users.some((u) => u.email === email)) {
         return sendJson(res, 409, { error: 'An account with this email already exists' });
       }
+      const verifyToken = crypto.randomBytes(24).toString('hex');
       const user = {
         id: 'usr_' + crypto.randomBytes(6).toString('hex'),
         email,
         name,
         role: 'user',
+        emailVerified: false,
+        verifyToken,
+        verifyExpiresAt: Date.now() + 24 * 3600 * 1000,
         passwordHash: hashPlatformPassword(password),
         createdAt: new Date().toISOString(),
       };
       state.users.push(user);
-      const token = crypto.randomBytes(24).toString('hex');
-      state.sessions[token] = { userId: user.id, email: user.email, role: user.role, expiresAt: Date.now() + 30 * 86400 * 1000 };
       await savePlatformState(state);
-      return sendJson(res, 201, { token, user: { id: user.id, email: user.email, name: user.name, role: user.role } });
+      const origin = getAppPublicOrigin(req, body);
+      const verifyUrl = `${origin}/?verifyToken=${encodeURIComponent(verifyToken)}`;
+      try {
+        await sendSystemBrandedEmail({
+          to: email,
+          subject: 'Verify your ieCloudbase account',
+          heading: `Welcome to ieCloudbase, ${name}!`,
+          introHtml: `<p>Thank you for creating your ieCloudbase account. Please verify your email address (<strong>${email}</strong>) before signing in.</p>`,
+          ctaLabel: 'Verify Your Account',
+          ctaUrl: verifyUrl,
+        });
+      } catch (mailErr) {
+        console.error('Signup verification email error:', mailErr?.message || mailErr);
+      }
+      return sendJson(res, 201, {
+        requiresVerification: true,
+        email: user.email,
+        message: `Verification email sent to ${user.email} from ${SYSTEM_MAIL_USER}. Please click "Verify Your Account" in the email, then sign in.`,
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/auth/verify-email') {
+      const body = await readBody(req);
+      const token = String(body.token || '').trim();
+      if (!token) return sendJson(res, 400, { error: 'Verification token is required' });
+      const state = await loadPlatformState();
+      const user = state.users.find((u) => u.verifyToken === token && Number(u.verifyExpiresAt || 0) > Date.now());
+      if (!user) return sendJson(res, 400, { error: 'Invalid or expired verification link' });
+      user.emailVerified = true;
+      delete user.verifyToken;
+      delete user.verifyExpiresAt;
+      await savePlatformState(state);
+      return sendJson(res, 200, { verified: true, email: user.email, message: 'Your account has been verified! You can now sign in.' });
+    }
+
+    if (req.method === 'POST' && pathname === '/auth/resend-verification') {
+      const body = await readBody(req);
+      const email = String(body.email || '').trim().toLowerCase();
+      if (!email) return sendJson(res, 400, { error: 'Email is required' });
+      const state = await loadPlatformState();
+      const user = state.users.find((u) => u.email === email);
+      if (user && user.emailVerified === false) {
+        user.verifyToken = crypto.randomBytes(24).toString('hex');
+        user.verifyExpiresAt = Date.now() + 24 * 3600 * 1000;
+        await savePlatformState(state);
+        const origin = getAppPublicOrigin(req, body);
+        const verifyUrl = `${origin}/?verifyToken=${encodeURIComponent(user.verifyToken)}`;
+        await sendSystemBrandedEmail({
+          to: email,
+          subject: 'Verify your ieCloudbase account',
+          heading: `Verify your ieCloudbase email`,
+          introHtml: `<p>Click the button below to verify <strong>${email}</strong> and activate your ieCloudbase account.</p>`,
+          ctaLabel: 'Verify Your Account',
+          ctaUrl: verifyUrl,
+        });
+      }
+      return sendJson(res, 200, { sent: true, message: `If ${email} is pending verification, a new verification email has been sent from ${SYSTEM_MAIL_USER}.` });
+    }
+
+    if (req.method === 'POST' && pathname === '/auth/forgot-password') {
+      const body = await readBody(req);
+      const email = String(body.email || '').trim().toLowerCase();
+      if (!email || !email.includes('@')) return sendJson(res, 400, { error: 'Valid email is required' });
+      const state = await loadPlatformState();
+      const user = state.users.find((u) => u.email === email);
+      if (user) {
+        const resetToken = crypto.randomBytes(24).toString('hex');
+        user.resetToken = resetToken;
+        user.resetExpiresAt = Date.now() + 3600 * 1000;
+        await savePlatformState(state);
+        const origin = getAppPublicOrigin(req, body);
+        const resetUrl = `${origin}/?resetToken=${encodeURIComponent(resetToken)}`;
+        try {
+          await sendSystemBrandedEmail({
+            to: email,
+            subject: 'Reset your ieCloudbase password',
+            heading: 'Password Reset Request',
+            introHtml: `<p>We received a request to reset the password for your ieCloudbase account. Click the button below to verify your email and set a new password.</p>`,
+            ctaLabel: 'Change Password',
+            ctaUrl: resetUrl,
+          });
+        } catch (mailErr) {
+          console.error('Forgot password email error:', mailErr?.message || mailErr);
+        }
+      }
+      return sendJson(res, 200, { sent: true, message: `If an account exists for ${email}, a password reset email has been sent from ${SYSTEM_MAIL_USER}.` });
+    }
+
+    if (req.method === 'POST' && pathname === '/auth/reset-password/verify-email') {
+      const body = await readBody(req);
+      const token = String(body.token || '').trim();
+      const email = String(body.email || '').trim().toLowerCase();
+      if (!token || !email) return sendJson(res, 400, { error: 'Reset token and email are required' });
+      const state = await loadPlatformState();
+      const user = state.users.find((u) => u.email === email && u.resetToken === token && Number(u.resetExpiresAt || 0) > Date.now());
+      if (!user) return sendJson(res, 400, { error: 'Email not found in Authentication records or reset link is invalid/expired.' });
+      return sendJson(res, 200, { valid: true, email: user.email, name: user.name });
+    }
+
+    if (req.method === 'POST' && pathname === '/auth/reset-password/complete') {
+      const body = await readBody(req);
+      const token = String(body.token || '').trim();
+      const email = String(body.email || '').trim().toLowerCase();
+      const newPassword = String(body.newPassword || '');
+      if (!token || !email) return sendJson(res, 400, { error: 'Reset token and email are required' });
+      if (newPassword.length < 6) return sendJson(res, 400, { error: 'New password must be at least 6 characters' });
+      const state = await loadPlatformState();
+      const user = state.users.find((u) => u.email === email && u.resetToken === token && Number(u.resetExpiresAt || 0) > Date.now());
+      if (!user) return sendJson(res, 400, { error: 'Invalid or expired reset session.' });
+      user.passwordHash = hashPlatformPassword(newPassword);
+      user.emailVerified = true;
+      delete user.resetToken;
+      delete user.resetExpiresAt;
+      for (const [tok, sess] of Object.entries(state.sessions || {})) {
+        if (sess.userId === user.id) delete state.sessions[tok];
+      }
+      await savePlatformState(state);
+      try {
+        await sendSystemBrandedEmail({
+          to: user.email,
+          subject: 'Your ieCloudbase password was changed',
+          heading: 'Password Changed Successfully',
+          introHtml: `<p>Your password for <strong>${user.email}</strong> has been updated. You can now sign in with your new password.</p>`,
+          ctaLabel: 'Sign In to ieCloudbase',
+          ctaUrl: getAppPublicOrigin(req, body),
+        });
+      } catch {}
+      return sendJson(res, 200, { updated: true, message: 'Your password has been changed! You can now sign in with your new password.' });
     }
 
     if (req.method === 'POST' && pathname === '/auth/login') {
@@ -1155,6 +1357,13 @@ const server = http.createServer(async (req, res) => {
       const user = state.users.find((u) => u.email === email);
       if (!user || !verifyPlatformPassword(password, user.passwordHash)) {
         return sendJson(res, 401, { error: 'Invalid email or password' });
+      }
+      if (user.role !== 'admin' && user.emailVerified === false) {
+        return sendJson(res, 403, {
+          error: 'Please verify your email address before signing in. Check your inbox or click Resend Verification Email.',
+          requiresVerification: true,
+          email: user.email,
+        });
       }
       const token = crypto.randomBytes(24).toString('hex');
       state.sessions[token] = { userId: user.id, email: user.email, role: user.role, expiresAt: Date.now() + 30 * 86400 * 1000 };

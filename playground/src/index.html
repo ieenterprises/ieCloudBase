@@ -5888,24 +5888,69 @@ YOUR_HOSTNAME</pre>
           <p id="pauth-sub" style="margin:2px 0 0; font-size:12.5px; color:var(--text-secondary);">Sign in to your private cloud workspace</p>
         </div>
       </div>
-      <div style="display:flex; background:#f1f5f9; border-radius:8px; padding:3px; margin-bottom:16px;">
-        <button type="button" class="seg-btn active" id="pauth-tab-signin" style="flex:1;">Sign In</button>
-        <button type="button" class="seg-btn" id="pauth-tab-signup" style="flex:1;">Create Account</button>
+      <div id="pauth-main-view">
+        <div style="display:flex; background:#f1f5f9; border-radius:8px; padding:3px; margin-bottom:16px;">
+          <button type="button" class="seg-btn active" id="pauth-tab-signin" style="flex:1;">Sign In</button>
+          <button type="button" class="seg-btn" id="pauth-tab-signup" style="flex:1;">Create Account</button>
+        </div>
+        <div id="pauth-name-wrap" style="display:none; margin-bottom:12px;">
+          <label style="font-size:12px; font-weight:600; display:block; margin-bottom:4px;">Full Name</label>
+          <input type="text" class="input" id="pauth-name" placeholder="Your name or business" style="margin-bottom:0;" />
+        </div>
+        <div style="margin-bottom:12px;">
+          <label style="font-size:12px; font-weight:600; display:block; margin-bottom:4px;">Email Address</label>
+          <input type="email" class="input" id="pauth-email" placeholder="you@example.com" style="margin-bottom:0;" />
+        </div>
+        <div style="margin-bottom:14px;">
+          <label style="font-size:12px; font-weight:600; display:block; margin-bottom:4px;">Password</label>
+          <input type="password" class="input" id="pauth-password" placeholder="Enter password" style="margin-bottom:0;" />
+          <div id="pauth-forgot-row" style="display:flex; justify-content:flex-end; margin-top:6px;">
+            <button type="button" id="pauth-forgot-btn" style="background:none; border:none; color:var(--accent); font-size:12px; font-weight:600; cursor:pointer; padding:0;">Forgot password?</button>
+          </div>
+        </div>
+        <div id="pauth-info" style="display:none; font-size:12.5px; color:#166534; background:#dcfce7; border:1px solid #bbf7d0; border-radius:8px; padding:10px 12px; margin-bottom:10px;"></div>
+        <div id="pauth-err" style="display:none; font-size:12px; color:#dc2626; margin-bottom:10px;"></div>
+        <button type="button" class="btn btn-secondary btn-sm" id="pauth-resend-btn" style="display:none; width:100%; margin-bottom:8px;">Resend Verification Email</button>
+        <button type="button" class="btn btn-primary" id="pauth-submit-btn" style="width:100%;">Sign In</button>
       </div>
-      <div id="pauth-name-wrap" style="display:none; margin-bottom:12px;">
-        <label style="font-size:12px; font-weight:600; display:block; margin-bottom:4px;">Full Name</label>
-        <input type="text" class="input" id="pauth-name" placeholder="Your name or business" style="margin-bottom:0;" />
+
+      <div id="pauth-forgot-view" style="display:none;">
+        <h3 style="margin:0 0 6px; font-size:16px; font-weight:700;">Reset Your Password</h3>
+        <p style="margin:0 0 14px; font-size:12.5px; color:var(--text-secondary);">Enter your registered email address and we will send a password reset link from <code>noreply@iecloudbase.com</code>.</p>
+        <div style="margin-bottom:12px;">
+          <label style="font-size:12px; font-weight:600; display:block; margin-bottom:4px;">Email Address</label>
+          <input type="email" class="input" id="pauth-forgot-email" placeholder="you@example.com" style="margin-bottom:0;" />
+        </div>
+        <div id="pauth-forgot-msg" style="display:none; font-size:12.5px; margin-bottom:10px; border-radius:8px; padding:9px 12px;"></div>
+        <button type="button" class="btn btn-primary" id="pauth-forgot-send-btn" style="width:100%; margin-bottom:8px;">Send Reset Email</button>
+        <button type="button" class="btn btn-secondary" id="pauth-forgot-back-btn" style="width:100%;">← Back to Sign In</button>
       </div>
-      <div style="margin-bottom:12px;">
-        <label style="font-size:12px; font-weight:600; display:block; margin-bottom:4px;">Email Address</label>
-        <input type="email" class="input" id="pauth-email" placeholder="you@example.com" style="margin-bottom:0;" />
+
+      <div id="pauth-reset-view" style="display:none;">
+        <h3 style="margin:0 0 6px; font-size:16px; font-weight:700;">Change Password</h3>
+        <div id="pauth-reset-step1">
+          <p style="margin:0 0 14px; font-size:12.5px; color:var(--text-secondary);">Step 1: Enter your account email address to verify it exists in Authentication.</p>
+          <div style="margin-bottom:12px;">
+            <label style="font-size:12px; font-weight:600; display:block; margin-bottom:4px;">Email Address</label>
+            <input type="email" class="input" id="pauth-reset-email" placeholder="you@example.com" style="margin-bottom:0;" />
+          </div>
+          <button type="button" class="btn btn-primary" id="pauth-reset-next-btn" style="width:100%; margin-bottom:8px;">Next →</button>
+        </div>
+        <div id="pauth-reset-step2" style="display:none;">
+          <p style="margin:0 0 12px; font-size:12.5px; color:var(--text-secondary);">Step 2: Verified <strong id="pauth-reset-verified-email"></strong>. Enter your new password below.</p>
+          <div style="margin-bottom:10px;">
+            <label style="font-size:12px; font-weight:600; display:block; margin-bottom:4px;">New Password</label>
+            <input type="password" class="input" id="pauth-reset-new-pass" placeholder="At least 6 characters" style="margin-bottom:0;" />
+          </div>
+          <div style="margin-bottom:12px;">
+            <label style="font-size:12px; font-weight:600; display:block; margin-bottom:4px;">Confirm New Password</label>
+            <input type="password" class="input" id="pauth-reset-confirm-pass" placeholder="Re-enter new password" style="margin-bottom:0;" />
+          </div>
+          <button type="button" class="btn btn-primary" id="pauth-reset-save-btn" style="width:100%; margin-bottom:8px;">Save New Password</button>
+        </div>
+        <div id="pauth-reset-msg" style="display:none; font-size:12.5px; margin-bottom:10px; border-radius:8px; padding:9px 12px;"></div>
+        <button type="button" class="btn btn-secondary" id="pauth-reset-signin-btn" style="width:100%;">← Back to Sign In</button>
       </div>
-      <div style="margin-bottom:14px;">
-        <label style="font-size:12px; font-weight:600; display:block; margin-bottom:4px;">Password</label>
-        <input type="password" class="input" id="pauth-password" placeholder="Enter password" style="margin-bottom:0;" />
-      </div>
-      <div id="pauth-err" style="display:none; font-size:12px; color:#dc2626; margin-bottom:10px;"></div>
-      <button type="button" class="btn btn-primary" id="pauth-submit-btn" style="width:100%;">Sign In</button>
     </div>
   </div>
 

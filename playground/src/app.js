@@ -2306,9 +2306,25 @@ function renderPlanCardsGrid(containerId, isLanding = false) {
   const nameWrap = $('#pauth-name-wrap');
   const submitBtn = $('#pauth-submit-btn');
   const errEl = $('#pauth-err');
+  const infoEl = $('#pauth-info');
+  const resendBtn = $('#pauth-resend-btn');
+  const mainView = $('#pauth-main-view');
+  const forgotView = $('#pauth-forgot-view');
+  const resetView = $('#pauth-reset-view');
   let authMode = 'signin';
+  let activeResetToken = '';
+  let verifiedResetEmail = '';
+
+  const showAuthSubView = (which = 'main') => {
+    if (mainView) mainView.style.display = which === 'main' ? 'block' : 'none';
+    if (forgotView) forgotView.style.display = which === 'forgot' ? 'block' : 'none';
+    if (resetView) resetView.style.display = which === 'reset' ? 'block' : 'none';
+  };
 
   const openAuthModal = (mode = 'signin') => {
+    showAuthSubView('main');
+    if (infoEl) infoEl.style.display = 'none';
+    if (resendBtn) resendBtn.style.display = 'none';
     if (mode === 'signup') tabUp?.click();
     else tabIn?.click();
     if (authScreen) authScreen.style.display = 'flex';
@@ -2369,15 +2385,20 @@ function renderPlanCardsGrid(containerId, isLanding = false) {
       authMode = 'signin';
       tabIn.classList.add('active'); tabUp.classList.remove('active');
       if (nameWrap) nameWrap.style.display = 'none';
+      if ($('#pauth-forgot-row')) $('#pauth-forgot-row').style.display = 'flex';
       if (submitBtn) submitBtn.textContent = 'Sign In';
       if (errEl) errEl.style.display = 'none';
+      if (resendBtn) resendBtn.style.display = 'none';
     });
     tabUp.addEventListener('click', () => {
       authMode = 'signup';
       tabUp.classList.add('active'); tabIn.classList.remove('active');
       if (nameWrap) nameWrap.style.display = 'block';
+      if ($('#pauth-forgot-row')) $('#pauth-forgot-row').style.display = 'none';
       if (submitBtn) submitBtn.textContent = 'Create Account';
       if (errEl) errEl.style.display = 'none';
+      if (infoEl) infoEl.style.display = 'none';
+      if (resendBtn) resendBtn.style.display = 'none';
     });
   }
 
@@ -2386,16 +2407,29 @@ function renderPlanCardsGrid(containerId, isLanding = false) {
     const password = $('#pauth-password')?.value || '';
     const name = ($('#pauth-name')?.value || '').trim();
     if (errEl) errEl.style.display = 'none';
+    if (infoEl) infoEl.style.display = 'none';
+    if (resendBtn) resendBtn.style.display = 'none';
     submitBtn.disabled = true;
     try {
       const endpoint = authMode === 'signup' ? '/auth/signup' : '/auth/login';
       const r = await fetch(`${RESELLER_API}${endpoint}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password, name }),
+        body: JSON.stringify({ email, password, name, appUrl: window.location.origin }),
       });
       const d = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(d.error || 'Authentication failed');
+      if (!r.ok) {
+        if (d.requiresVerification && resendBtn) resendBtn.style.display = 'block';
+        throw new Error(d.error || 'Authentication failed');
+      }
+      if (d.requiresVerification) {
+        tabIn?.click();
+        if (infoEl) {
+          infoEl.textContent = d.message || `Verification email sent to ${email}. Please check your inbox and click Verify Your Account.`;
+          infoEl.style.display = 'block';
+        }
+        return;
+      }
       platformAuthToken = d.token;
       localStorage.setItem('iecloudbase-auth-token', d.token);
       applyUserSession(d.user);
@@ -2403,6 +2437,128 @@ function renderPlanCardsGrid(containerId, isLanding = false) {
       if (errEl) { errEl.textContent = e.message; errEl.style.display = 'block'; }
     } finally {
       submitBtn.disabled = false;
+    }
+  });
+
+  resendBtn?.addEventListener('click', async () => {
+    const email = ($('#pauth-email')?.value || '').trim();
+    if (!email) return;
+    resendBtn.disabled = true;
+    try {
+      const r = await fetch(`${RESELLER_API}/auth/resend-verification`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, appUrl: window.location.origin }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (errEl) errEl.style.display = 'none';
+      if (infoEl) { infoEl.textContent = d.message || 'Verification email sent!'; infoEl.style.display = 'block'; }
+      resendBtn.style.display = 'none';
+    } catch (e) {
+      if (errEl) { errEl.textContent = e.message; errEl.style.display = 'block'; }
+    } finally {
+      resendBtn.disabled = false;
+    }
+  });
+
+  $('#pauth-forgot-btn')?.addEventListener('click', () => {
+    if ($('#pauth-forgot-email')) $('#pauth-forgot-email').value = ($('#pauth-email')?.value || '').trim();
+    if ($('#pauth-forgot-msg')) $('#pauth-forgot-msg').style.display = 'none';
+    showAuthSubView('forgot');
+  });
+  $('#pauth-forgot-back-btn')?.addEventListener('click', () => showAuthSubView('main'));
+  $('#pauth-forgot-send-btn')?.addEventListener('click', async () => {
+    const email = ($('#pauth-forgot-email')?.value || '').trim();
+    const msgEl = $('#pauth-forgot-msg');
+    const btn = $('#pauth-forgot-send-btn');
+    if (!email) return;
+    btn.disabled = true;
+    try {
+      const r = await fetch(`${RESELLER_API}/auth/forgot-password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, appUrl: window.location.origin }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || 'Could not send reset email');
+      if (msgEl) {
+        msgEl.style.cssText = 'display:block;font-size:12.5px;margin-bottom:10px;border-radius:8px;padding:9px 12px;background:#dcfce7;color:#166534;border:1px solid #bbf7d0;';
+        msgEl.textContent = d.message;
+      }
+    } catch (e) {
+      if (msgEl) {
+        msgEl.style.cssText = 'display:block;font-size:12.5px;margin-bottom:10px;border-radius:8px;padding:9px 12px;background:#fee2e2;color:#991b1b;border:1px solid #fecaca;';
+        msgEl.textContent = e.message;
+      }
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $('#pauth-reset-signin-btn')?.addEventListener('click', () => openAuthModal('signin'));
+  $('#pauth-reset-next-btn')?.addEventListener('click', async () => {
+    const email = ($('#pauth-reset-email')?.value || '').trim().toLowerCase();
+    const msgEl = $('#pauth-reset-msg');
+    const btn = $('#pauth-reset-next-btn');
+    if (!email) return;
+    btn.disabled = true;
+    if (msgEl) msgEl.style.display = 'none';
+    try {
+      const r = await fetch(`${RESELLER_API}/auth/reset-password/verify-email`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: activeResetToken, email }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || 'Email verification failed');
+      verifiedResetEmail = d.email;
+      if ($('#pauth-reset-verified-email')) $('#pauth-reset-verified-email').textContent = d.email;
+      if ($('#pauth-reset-step1')) $('#pauth-reset-step1').style.display = 'none';
+      if ($('#pauth-reset-step2')) $('#pauth-reset-step2').style.display = 'block';
+    } catch (e) {
+      if (msgEl) {
+        msgEl.style.cssText = 'display:block;font-size:12.5px;margin-bottom:10px;border-radius:8px;padding:9px 12px;background:#fee2e2;color:#991b1b;border:1px solid #fecaca;';
+        msgEl.textContent = e.message;
+      }
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $('#pauth-reset-save-btn')?.addEventListener('click', async () => {
+    const np = $('#pauth-reset-new-pass')?.value || '';
+    const cp = $('#pauth-reset-confirm-pass')?.value || '';
+    const msgEl = $('#pauth-reset-msg');
+    const btn = $('#pauth-reset-save-btn');
+    if (np.length < 6) {
+      if (msgEl) { msgEl.style.cssText = 'display:block;font-size:12.5px;margin-bottom:10px;border-radius:8px;padding:9px 12px;background:#fee2e2;color:#991b1b;'; msgEl.textContent = 'Password must be at least 6 characters.'; }
+      return;
+    }
+    if (np !== cp) {
+      if (msgEl) { msgEl.style.cssText = 'display:block;font-size:12.5px;margin-bottom:10px;border-radius:8px;padding:9px 12px;background:#fee2e2;color:#991b1b;'; msgEl.textContent = 'Passwords do not match.'; }
+      return;
+    }
+    btn.disabled = true;
+    try {
+      const r = await fetch(`${RESELLER_API}/auth/reset-password/complete`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: activeResetToken, email: verifiedResetEmail, newPassword: np, appUrl: window.location.origin }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || 'Could not update password');
+      if ($('#pauth-reset-step2')) $('#pauth-reset-step2').style.display = 'none';
+      if (msgEl) {
+        msgEl.style.cssText = 'display:block;font-size:12.5px;margin-bottom:10px;border-radius:8px;padding:9px 12px;background:#dcfce7;color:#166534;border:1px solid #bbf7d0;';
+        msgEl.textContent = d.message || 'Your password has been changed! You can now sign in.';
+      }
+    } catch (e) {
+      if (msgEl) {
+        msgEl.style.cssText = 'display:block;font-size:12.5px;margin-bottom:10px;border-radius:8px;padding:9px 12px;background:#fee2e2;color:#991b1b;';
+        msgEl.textContent = e.message;
+      }
+    } finally {
+      btn.disabled = false;
     }
   });
 
@@ -2420,7 +2576,35 @@ function renderPlanCardsGrid(containerId, isLanding = false) {
   $('#platform-logout-btn')?.addEventListener('click', handlePlatformLogout);
   $('#sidebar-logout-btn')?.addEventListener('click', handlePlatformLogout);
 
-  if (platformAuthToken) {
+  const urlParams = new URLSearchParams(window.location.search);
+  const vTok = urlParams.get('verifyToken');
+  const rTok = urlParams.get('resetToken');
+  if (vTok) {
+    window.history.replaceState({}, '', window.location.pathname);
+    if (landingScreen) landingScreen.style.display = 'block';
+    openAuthModal('signin');
+    fetch(`${RESELLER_API}/auth/verify-email`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: vTok }),
+    }).then(async (r) => {
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || 'Verification failed');
+      if ($('#pauth-email') && d.email) $('#pauth-email').value = d.email;
+      if (infoEl) { infoEl.textContent = d.message || 'Your account has been verified! You can now sign in.'; infoEl.style.display = 'block'; }
+    }).catch((e) => {
+      if (errEl) { errEl.textContent = e.message; errEl.style.display = 'block'; }
+    });
+  } else if (rTok) {
+    activeResetToken = rTok;
+    window.history.replaceState({}, '', window.location.pathname);
+    if (landingScreen) landingScreen.style.display = 'block';
+    if ($('#pauth-reset-step1')) $('#pauth-reset-step1').style.display = 'block';
+    if ($('#pauth-reset-step2')) $('#pauth-reset-step2').style.display = 'none';
+    if ($('#pauth-reset-msg')) $('#pauth-reset-msg').style.display = 'none';
+    showAuthSubView('reset');
+    if (authScreen) authScreen.style.display = 'flex';
+  } else if (platformAuthToken) {
     fetch(`${RESELLER_API}/auth/me`, { headers: { 'X-Auth-Token': platformAuthToken } })
       .then((r) => (r.ok ? r.json() : Promise.reject()))
       .then((d) => applyUserSession(d.user))
