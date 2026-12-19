@@ -676,7 +676,7 @@ const PLATFORM_FILE = path.join(__dirname, '.iecloudbase-platform.json');
 const DEFAULT_PLATFORM_STATE = {
   users: [],
   sessions: {},
-  resources: { projects: {}, services: {}, sandboxes: {}, emailDomains: {}, mailboxes: {} },
+  resources: { projects: {}, services: {}, sandboxes: {}, emailDomains: {}, mailboxes: {}, unifiedKeys: {} },
   pricing: {
     settlementCurrency: 'NGN',
     autoLiveFx: true,
@@ -697,6 +697,7 @@ const DEFAULT_PLATFORM_STATE = {
       emailDomain: 4,
       mailbox: 2.5,
       storagePack10Gb: 3,
+      aiModels: 9,
     },
   },
   subscriptions: [],
@@ -1074,6 +1075,19 @@ const server = http.createServer(async (req, res) => {
                   });
                 } else if (req.method === 'POST' && cleanPath.endsWith('/keys') && parsed?.id) {
                   await recordResourceOwnership('apiKeys', parsed.id, authUser, { name: parsed.name || parsed.id });
+                  if (parsed.key) {
+                    const stK = await loadPlatformState();
+                    if (!stK.resources.unifiedKeys) stK.resources.unifiedKeys = {};
+                    const kh = crypto.createHash('sha256').update(String(parsed.key)).digest('hex');
+                    stK.resources.unifiedKeys[kh] = {
+                      id: parsed.id,
+                      userId: authUser?.id || '__admin__',
+                      email: authUser?.email || ADMIN_EMAIL,
+                      role: authUser?.role || 'admin',
+                      name: parsed.name || parsed.id,
+                    };
+                    await savePlatformState(stK);
+                  }
                 }
                 const outBuf = Buffer.from(JSON.stringify(parsed));
                 delete outHeaders['content-length'];
@@ -1655,6 +1669,7 @@ const server = http.createServer(async (req, res) => {
         blueprint: state.pricing.prices.blueprint ?? 15,
         email_domain: state.pricing.prices.emailDomain ?? 4,
         sandbox: state.pricing.prices.sandbox ?? 5,
+        ai_models: state.pricing.prices.aiModels ?? 9,
       };
       const amountUsd = planPrices[planId] ?? 7;
       const gate = await requirePaidOrAdmin(req, res, { action: `plan_${planId}`, amountUsd });
@@ -3414,6 +3429,204 @@ const server = http.createServer(async (req, res) => {
         body: JSON.stringify({ projectId }),
       });
       return sendJson(res, 200, { deleted: true, projectId });
+    }
+
+    // --- AI Models Gateway (Ollama + Colibri + Unified API Keys) ---
+    const AI_GATEWAY_BASE = (process.env.AI_GATEWAY_BASE || 'https://ai.iecloudbase.com').replace(/\/+$/, '');
+    const AI_GATEWAY_KEY = process.env.AI_GATEWAY_KEY || 'iecb_ai_9f7c3a1e5b8d2046';
+
+    function enrichAiModel(m) {
+      const id = String(m.id || '');
+      const low = id.toLowerCase();
+      let capabilities = 'Text · Chat';
+      if (low.includes('gemma4')) capabilities = 'Text · Image · Audio · Video · Code · Agents';
+      else if (low.includes('coder')) capabilities = 'Code Editing · Generation · Agents';
+      else if (low.includes('embed')) capabilities = 'Embeddings · RAG Search';
+      else if (low.includes('llama') || low.includes('deepseek')) capabilities = 'Chat · Reasoning · Tools';
+      return {
+        id,
+        engine: m.owned_by === 'colibri' ? 'Colibrì (MoE NVMe)' : 'Ollama',
+        capabilities,
+        sizeBytes: m.size || 0,
+      };
+    }
+
+    async function resolveOllamaModelSizeGb(modelName, installedModels = []) {
+      const clean = String(modelName || '').trim().toLowerCase();
+      const hit = installedModels.find((m) => String(m.id || '').toLowerCase() === clean || String(m.id || '').toLowerCase() === `${clean}:latest`);
+      if (hit && hit.size > 0) return { valid: true, alreadyInstalled: true, sizeGb: hit.size / 1e9 };
+      // Validate against Ollama public registry manifest
+      const [repoPart, tagPart] = clean.includes(':') ? clean.split(':') : [clean, 'latest'];
+      const repoPath = repoPart.includes('/') ? repoPart : `library/${repoPart}`;
+      try {
+        const mr = await fetch(`https://registry.ollama.ai/v2/${repoPath}/manifests/${tagPart}`, {
+          headers: { Accept: 'application/vnd.docker.distribution.manifest.v2+json' },
+          signal: AbortSignal.timeout(6000),
+        });
+        if (!mr.ok) return { valid: false };
+        const man = await mr.json().catch(() => null);
+        const layers = Array.isArray(man?.layers) ? man.layers : [];
+        const totalBytes = layers.reduce((acc, l) => acc + Number(l.size || 0), 0) + Number(man?.config?.size || 0);
+        return { valid: true, alreadyInstalled: false, sizeGb: totalBytes > 0 ? totalBytes / 1e9 : 3.5 };
+      } catch {
+        return { valid: false };
+      }
+    }
+
+    if (req.method === 'GET' && pathname === '/ai/models') {
+      const authUser = await getAuthUser(req);
+      const isNonAdmin = Boolean(authUser && authUser.role !== 'admin');
+      try {
+        const [r, state] = await Promise.all([
+          fetch(`${AI_GATEWAY_BASE}/v1/models`, {
+            headers: { Authorization: `Bearer ${AI_GATEWAY_KEY}` },
+            signal: AbortSignal.timeout(8000),
+          }),
+          loadPlatformState(),
+        ]);
+        const d = await r.json().catch(() => ({ data: [] }));
+        let list = (d.data || []).map(enrichAiModel);
+        if (isNonAdmin) {
+          const ownedList = (state.resources?.userAiModels?.[authUser.id] || []).map((x) => String(x).toLowerCase());
+          list = list.filter((m) => ownedList.includes(m.id.toLowerCase()) || ownedList.includes(m.id.toLowerCase().replace(/:latest$/, '')));
+        }
+        const tokensUsed = Number(state.aiUsage?.[authUser?.id] || 0);
+        const tokenLimit = 1000000;
+        const hasActivePass = !isNonAdmin || Boolean(
+          (state.subscriptions || []).find(
+            (s) => s.userId === authUser.id && s.status === 'active' && String(s.plan || '').toLowerCase() === 'ai_models' && Number(s.paidUntil || 0) > Date.now(),
+          ),
+        );
+        return sendJson(res, 200, {
+          gatewayUrl: `${AI_GATEWAY_BASE}/v1`,
+          models: list,
+          aiUsage: { tokensUsed, tokenLimit, hasActivePass, isAdmin: authUser?.role === 'admin' },
+        });
+      } catch (e) {
+        return sendJson(res, 502, { error: `AI Gateway unreachable: ${e.message}`, gatewayUrl: `${AI_GATEWAY_BASE}/v1`, models: [] });
+      }
+    }
+
+    if (req.method === 'POST' && pathname === '/ai/chat') {
+      const authUser = await getAuthUser(req);
+      if (!authUser) return sendJson(res, 401, { error: 'Sign in required' });
+      const state = await loadPlatformState();
+      if (authUser.role !== 'admin') {
+        const activeAiSub = (state.subscriptions || []).find(
+          (s) => s.userId === authUser.id && s.status === 'active' && String(s.plan || '').toLowerCase() === 'ai_models' && Number(s.paidUntil || 0) > Date.now(),
+        );
+        if (!activeAiSub) {
+          const aiUsd = state.pricing.prices.aiModels ?? 9;
+          const gate = await requirePaidOrAdmin(req, res, { action: 'ai_models', amountUsd: aiUsd });
+          if (!gate.allowed) return;
+          if (!gate.prePaidSub) {
+            await recordResourceOwnership('plans', 'plan_' + crypto.randomBytes(6).toString('hex'), authUser, {
+              name: 'AI_MODELS Plan',
+              plan: 'ai_models',
+              amountUsd: aiUsd,
+              paymentRef: gate.payment?.reference,
+            });
+          }
+        }
+      }
+      const body = await readBody(req);
+      const reqModel = body.model || 'gemma4:e4b';
+      const r = await fetch(`${AI_GATEWAY_BASE}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${AI_GATEWAY_KEY}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: reqModel, messages: body.messages || [{ role: 'user', content: String(body.prompt || '') }] }),
+      });
+      const txt = await r.text();
+      try {
+        const parsed = JSON.parse(txt);
+        const tokens = Number(parsed?.usage?.total_tokens || 0);
+        if (tokens > 0 && authUser.id) {
+          const fresh = await loadPlatformState();
+          if (!fresh.aiUsage) fresh.aiUsage = {};
+          fresh.aiUsage[authUser.id] = Number(fresh.aiUsage[authUser.id] || 0) + tokens;
+          await savePlatformState(fresh);
+        }
+      } catch {}
+      res.writeHead(r.status, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+      return res.end(txt);
+    }
+
+    if (req.method === 'POST' && pathname === '/ai/pull') {
+      const authUser = await getAuthUser(req);
+      if (!authUser) return sendJson(res, 401, { error: 'Sign in required' });
+      const body = await readBody(req);
+      const model = String(body.model || '').trim().toLowerCase();
+      if (!model) return sendJson(res, 400, { error: 'Model name is required' });
+
+      // Check installed models + Ollama free open-weights registry first
+      let installed = [];
+      try {
+        const mr = await fetch(`${AI_GATEWAY_BASE}/v1/models`, {
+          headers: { Authorization: `Bearer ${AI_GATEWAY_KEY}` },
+          signal: AbortSignal.timeout(5000),
+        });
+        const md = await mr.json().catch(() => ({ data: [] }));
+        installed = md.data || [];
+      } catch {}
+      const info = await resolveOllamaModelSizeGb(model, installed);
+      if (!info.valid) {
+        return sendJson(res, 400, { error: 'This model has not been added to ieCloudbase yet — more models will be added to our servers soon.' });
+      }
+
+      const modelFeeUsd = Number(Math.max(2, 2 + info.sizeGb * 1).toFixed(2));
+      const gate = await requirePaidOrAdmin(req, res, { action: `ai_model_${model}`, amountUsd: modelFeeUsd, deferConsume: true });
+      if (!gate.allowed) return;
+
+      if (!info.alreadyInstalled) {
+        const r = await fetch(`${AI_GATEWAY_BASE}/admin/pull`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${AI_GATEWAY_KEY}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model }),
+        });
+        const txt = await r.text();
+        if (!r.ok) {
+          res.writeHead(r.status, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+          return res.end(txt);
+        }
+      }
+
+      if (gate.consume) await gate.consume(model, model);
+      const st = await loadPlatformState();
+      if (!st.resources.userAiModels) st.resources.userAiModels = {};
+      if (!Array.isArray(st.resources.userAiModels[authUser.id])) st.resources.userAiModels[authUser.id] = [];
+      if (!st.resources.userAiModels[authUser.id].includes(model)) {
+        st.resources.userAiModels[authUser.id].push(model);
+      }
+      await savePlatformState(st);
+      if (authUser.role !== 'admin') {
+        await recordResourceOwnership('aiModels', `${authUser.id}:${model}`, authUser, {
+          name: `AI Model: ${model} (${info.sizeGb.toFixed(1)} GB)`,
+          plan: 'ai_model',
+          amountUsd: modelFeeUsd,
+          paymentRef: gate.payment?.reference,
+        });
+      }
+      return sendJson(res, 200, { status: 'success', model, sizeGb: Number(info.sizeGb.toFixed(2)), monthlyUsd: authUser.role === 'admin' ? 0 : modelFeeUsd });
+    }
+
+    if (req.method === 'POST' && pathname === '/ai/verify-key') {
+      const sec = String(req.headers['x-gateway-secret'] || '');
+      if (sec !== AI_GATEWAY_KEY) return sendJson(res, 403, { allowed: false, error: 'Forbidden' });
+      const body = await readBody(req);
+      const rawKey = String(body.key || '').trim();
+      if (!rawKey) return sendJson(res, 401, { allowed: false, error: 'Missing API key' });
+      const kh = crypto.createHash('sha256').update(rawKey).digest('hex');
+      const state = await loadPlatformState();
+      const entry = (state.resources?.unifiedKeys || {})[kh];
+      if (!entry) return sendJson(res, 401, { allowed: false, error: 'Invalid API key' });
+      if (entry.role === 'admin') return sendJson(res, 200, { allowed: true, role: 'admin', email: entry.email });
+      const hasAiPlan = (state.subscriptions || []).some(
+        (s) => s.userId === entry.userId && s.status === 'active' && String(s.plan || '').toLowerCase() === 'ai_models' && Number(s.paidUntil || 0) > Date.now(),
+      );
+      if (!hasAiPlan) {
+        return sendJson(res, 402, { allowed: false, error: 'Active AI Models Pass required. Subscribe in ieCloudbase Billing & Account.' });
+      }
+      return sendJson(res, 200, { allowed: true, role: 'user', email: entry.email });
     }
 
     // --- Sandbox Snapshots & Images ---

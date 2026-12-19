@@ -3,6 +3,7 @@ import { SandboxClient } from '@n8n/sandbox-client';
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => document.querySelectorAll(sel);
+const escapeHtml = (str) => String(str ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
 const EYE_ICON_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>';
 const EYE_OFF_ICON_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-7 0-11-7-11-7a21.77 21.77 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 7 11 7a21.77 21.77 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
@@ -88,6 +89,7 @@ const VIEW_TITLES = {
   apikeys: 'API Keys',
   billing: 'Billing & Account',
   snapshots: 'Snapshots',
+  aimodels: 'AI Models',
 };
 
 // Details view refs
@@ -122,8 +124,14 @@ function switchView(viewName) {
     sec.classList.toggle('active', sec.id === `view-${viewName}`);
   });
   topbarPageTitle.textContent = VIEW_TITLES[viewName] || 'ieCloudbase';
-  if (viewName === 'playground' && selectedSandboxId) {
-    cmdInput.focus();
+  if (viewName === 'playground') {
+    const aiPaneVisible = $('#playground-ai-pane')?.style.display !== 'none';
+    if (aiPaneVisible) {
+      if (!$('#ai-test-model-select')?.options?.length) loadAiModelsView();
+      $('#ai-test-prompt-inp')?.focus();
+    } else if (selectedSandboxId) {
+      cmdInput.focus();
+    }
   } else if (viewName === 'apikeys') {
     refreshApiKeys();
   } else if (viewName === 'domains') {
@@ -138,6 +146,8 @@ function switchView(viewName) {
     loadBillingOverview();
   } else if (viewName === 'snapshots') {
     loadSnapshotsView();
+  } else if (viewName === 'aimodels') {
+    loadAiModelsView();
   }
 }
 
@@ -158,19 +168,165 @@ sidebarToggleBtn?.addEventListener('click', () => {
 
 backToSandboxesBtn.addEventListener('click', () => switchView('sandboxes'));
 
-// Ctrl+K quick search
+// Ctrl+K quick global search
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
-    switchView('sandboxes');
-    sandboxSearchInput.focus();
+    sidebarSearchInput?.focus();
+    sidebarSearchInput?.select();
+    renderGlobalSearchDropdown(sidebarSearchInput?.value || '');
+  }
+  if (e.key === 'Escape') {
+    const box = $('#sidebar-search-results');
+    if (box) box.style.display = 'none';
   }
 });
 
-sidebarSearchInput.addEventListener('input', () => {
-  sandboxSearchInput.value = sidebarSearchInput.value;
-  switchView('sandboxes');
-  renderSandboxesTable();
+function setPlaygroundMode(mode) {
+  const isAi = mode === 'ai';
+  const sbPane = $('#playground-sandbox-pane');
+  const aiPane = $('#playground-ai-pane');
+  const sbCtrls = $('#pg-sandbox-controls');
+  const sbBtn = $('#pg-mode-sandbox-btn');
+  const aiBtn = $('#pg-mode-ai-btn');
+  if (sbPane) sbPane.style.display = isAi ? 'none' : 'block';
+  if (aiPane) aiPane.style.display = isAi ? 'block' : 'none';
+  if (sbCtrls) sbCtrls.style.display = isAi ? 'none' : 'flex';
+  if (sbBtn) {
+    sbBtn.className = isAi ? 'btn btn-sm btn-secondary' : 'btn btn-sm btn-primary';
+    sbBtn.style.background = isAi ? 'transparent' : '';
+    sbBtn.style.border = isAi ? 'none' : '';
+  }
+  if (aiBtn) {
+    aiBtn.className = isAi ? 'btn btn-sm btn-primary' : 'btn btn-sm btn-secondary';
+    aiBtn.style.background = isAi ? '' : 'transparent';
+    aiBtn.style.border = isAi ? '' : 'none';
+  }
+  if (isAi) {
+    if (!$('#ai-test-model-select')?.options?.length) loadAiModelsView();
+    setTimeout(() => $('#ai-test-prompt-inp')?.focus(), 50);
+  }
+}
+
+$('#pg-mode-sandbox-btn')?.addEventListener('click', () => setPlaygroundMode('sandbox'));
+$('#pg-mode-ai-btn')?.addEventListener('click', () => setPlaygroundMode('ai'));
+$('#pg-goto-aimodels-btn')?.addEventListener('click', () => switchView('aimodels'));
+$('#ai-open-playground-btn')?.addEventListener('click', () => {
+  switchView('playground');
+  setPlaygroundMode('ai');
+});
+
+function collectGlobalSearchItems(rawQuery) {
+  const q = String(rawQuery || '').trim().toLowerCase();
+  if (!q) return [];
+  const results = [];
+  const seen = new Set();
+  const addItem = (title, subtitle, view, badge, action) => {
+    const key = `${view}:${title}`.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    results.push({ title, subtitle, view, badge, action });
+  };
+
+  // 1. Sidebar pages & features
+  $$('.nav-item[data-view]').forEach((el) => {
+    const view = el.dataset.view;
+    const label = el.querySelector('span')?.textContent?.trim() || view;
+    if (label.toLowerCase().includes(q) || view.toLowerCase().includes(q)) {
+      addItem(label, `Open ${label} page`, view, 'Page');
+    }
+  });
+  if ('ai playground chat prompt test model'.includes(q) || q.includes('ai')) {
+    addItem('AI Models Playground', 'Test AI models interactively', 'playground', 'Playground', () => setPlaygroundMode('ai'));
+  }
+
+  // 2. Sandboxes in memory
+  (allSandboxes || []).forEach((sb) => {
+    const hay = `${sb.name || ''} ${sb.id || ''} ${sb.image || ''} ${sb.status || ''}`.toLowerCase();
+    if (hay.includes(q)) {
+      addItem(sb.name || sb.id, `Sandbox · ${sb.status || 'unknown'}`, 'sandboxes', 'Sandbox', () => {
+        if (sandboxSearchInput) {
+          sandboxSearchInput.value = sb.name || sb.id;
+          renderSandboxesTable();
+        }
+      });
+    }
+  });
+
+  // 3. Cached AI models
+  (window.__cachedAiModels || []).forEach((m) => {
+    const hay = `${m.id} ${m.capabilities || ''}`.toLowerCase();
+    if (hay.includes(q)) {
+      addItem(m.id, m.capabilities || 'AI Model', 'aimodels', 'AI Model');
+    }
+  });
+
+  // 4. Scan all frontend sections (cards, headings, table rows, inputs/labels) across all pages
+  $$('section.view-container').forEach((sec) => {
+    const view = sec.id.replace(/^view-/, '');
+    if (!view || view === 'details') return;
+    const pageLabel = VIEW_TITLES[view] || view;
+    sec.querySelectorAll('h1, h2, h3, label, .plan-card-title, tbody tr').forEach((node) => {
+      const txt = (node.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!txt || txt.length > 140) return;
+      if (txt.toLowerCase().includes(q)) {
+        addItem(txt.length > 56 ? `${txt.slice(0, 56)}...` : txt, `Found in ${pageLabel}`, view, pageLabel);
+      }
+    });
+  });
+
+  return results.slice(0, 12);
+}
+
+function renderGlobalSearchDropdown(query) {
+  const box = $('#sidebar-search-results');
+  if (!box) return;
+  const items = collectGlobalSearchItems(query);
+  if (!String(query || '').trim()) {
+    box.style.display = 'none';
+    box.innerHTML = '';
+    return;
+  }
+  box.style.display = 'block';
+  if (!items.length) {
+    box.innerHTML = `<div style="padding:10px 12px; font-size:12px; color:var(--text-muted);">No matches for "${escapeHtml(query)}"</div>`;
+    return;
+  }
+  box.innerHTML = items.map((it, idx) => `
+    <div class="global-search-row" data-idx="${idx}" style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 10px; border-radius:8px; cursor:pointer; transition:background 0.15s;">
+      <div style="min-width:0; flex:1;">
+        <div style="font-size:12.5px; font-weight:600; color:var(--text-primary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(it.title)}</div>
+        <div style="font-size:11px; color:var(--text-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(it.subtitle)}</div>
+      </div>
+      <button type="button" class="btn btn-primary btn-sm" style="padding:3px 9px; font-size:11px; flex-shrink:0;">Go →</button>
+    </div>
+  `).join('');
+
+  box.querySelectorAll('.global-search-row').forEach((row) => {
+    row.addEventListener('mouseenter', () => { row.style.background = '#f1f5f9'; });
+    row.addEventListener('mouseleave', () => { row.style.background = 'transparent'; });
+    row.addEventListener('click', () => {
+      const item = items[Number(row.dataset.idx)];
+      if (!item) return;
+      box.style.display = 'none';
+      switchView(item.view);
+      if (typeof item.action === 'function') item.action();
+    });
+  });
+}
+
+sidebarSearchInput?.addEventListener('input', () => {
+  renderGlobalSearchDropdown(sidebarSearchInput.value);
+});
+sidebarSearchInput?.addEventListener('focus', () => {
+  if (sidebarSearchInput.value.trim()) renderGlobalSearchDropdown(sidebarSearchInput.value);
+});
+document.addEventListener('click', (e) => {
+  const wrap = sidebarSearchInput?.closest('.sidebar-search');
+  const box = $('#sidebar-search-results');
+  if (box && wrap && !wrap.contains(e.target)) {
+    box.style.display = 'none';
+  }
 });
 
 // --- SDK Client ---
@@ -1283,7 +1439,7 @@ function renderApiKeysTable() {
     keysTbody.innerHTML = `
       <tr><td colspan="7"><div class="empty-box">
         <h3>No API keys yet</h3>
-        <p>Create your first workspace and generate a scoped <code>sbk_...</code> API key for ieAutom8n or your users.</p>
+        <p>Create your first workspace and generate a unified <code>sbk_...</code> API key for ieSandbox &amp; AI Models.</p>
         <button class="btn btn-primary" id="empty-create-key-btn">+ Create API Key</button>
       </div></td></tr>`;
     $('#empty-create-key-btn')?.addEventListener('click', openKeyDrawer);
@@ -1900,6 +2056,7 @@ async function loadBillingOverview() {
       if ($('#bp-sandbox')) $('#bp-sandbox').value = pr.sandbox ?? 5;
       if ($('#bp-email-dom')) $('#bp-email-dom').value = pr.emailDomain ?? 4;
       if ($('#bp-disk-gb')) $('#bp-disk-gb').value = pr.diskPerGb ?? 0.25;
+      if ($('#bp-ai-models')) $('#bp-ai-models').value = pr.aiModels ?? 9;
     }
     const subs = data.subscriptions || [];
     if (subsBox) {
@@ -2006,6 +2163,7 @@ $('#billing-save-pricing-btn')?.addEventListener('click', async () => {
           sandbox: Number($('#bp-sandbox')?.value || 5),
           emailDomain: Number($('#bp-email-dom')?.value || 4),
           diskPerGb: Number($('#bp-disk-gb')?.value || 0.25),
+          aiModels: Number($('#bp-ai-models')?.value || 9),
         },
       }),
     });
@@ -2119,6 +2277,143 @@ $('#sb-copy-url-btn')?.addEventListener('click', async () => {
   }
   setStatus(`Copied ieSandbox API URL: ${url}`, 'connected');
 });
+
+// ============================================================================
+// --- AI MODELS (OLLAMA + COLIBRI UNIFIED GATEWAY) ---
+// ============================================================================
+function formatBytesHuman(bytes) {
+  const b = Number(bytes || 0);
+  if (!b) return 'Streamed (NVMe)';
+  if (b >= 1e9) return `${(b / 1e9).toFixed(1)} GB`;
+  if (b >= 1e6) return `${(b / 1e6).toFixed(0)} MB`;
+  return `${b} B`;
+}
+
+async function loadAiModelsView() {
+  const tbody = $('#ai-models-tbody');
+  const sel = $('#ai-test-model-select');
+  try {
+    const data = await resellerFetch('/ai/models');
+    const models = data.models || [];
+    window.__cachedAiModels = models;
+    if ($('#ai-public-api-url') && data.gatewayUrl) $('#ai-public-api-url').textContent = data.gatewayUrl;
+    if ($('#ai-table-count')) $('#ai-table-count').textContent = String(models.length);
+    if ($('#nav-ai-count')) $('#nav-ai-count').textContent = String(models.length);
+    if ($('#ai-footer-count')) $('#ai-footer-count').textContent = `${models.length} of ${models.length} model(s)`;
+    if ($('#ai-gw-badge')) { $('#ai-gw-badge').textContent = 'Connected'; $('#ai-gw-badge').className = 'badge badge-running'; }
+
+    const usage = data.aiUsage || {};
+    const used = Number(usage.tokensUsed || 0);
+    const limit = Number(usage.tokenLimit || 1000000);
+    const pct = Math.min(100, Math.round((used / Math.max(1, limit)) * 100));
+    if ($('#ai-usage-bar')) $('#ai-usage-bar').style.width = `${pct}%`;
+    if ($('#ai-usage-summary')) {
+      $('#ai-usage-summary').textContent = usage.isAdmin
+        ? `${used.toLocaleString()} tokens used · Unlimited (Admin)`
+        : `${used.toLocaleString()} / ${limit.toLocaleString()} tokens used (${pct}%)`;
+    }
+    if ($('#ai-usage-meta')) {
+      $('#ai-usage-meta').textContent = usage.isAdmin
+        ? 'Admin workspace · Unmetered API & Playground token access'
+        : (usage.hasActivePass ? 'AI Models Pass active · 1,000,000 tokens/month included' : 'Activate AI Models Pass or run prompts in Playground to track usage');
+    }
+
+    if (sel && models.length > 0) {
+      const prev = sel.value;
+      sel.innerHTML = models.map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.id)}</option>`).join('');
+      if (prev && models.some((m) => m.id === prev)) sel.value = prev;
+    }
+    if (tbody) {
+      if (!models.length) {
+        tbody.innerHTML = `<tr><td colspan="5"><div class="empty-box"><p>No AI models in your workspace yet. Pull an AI model above to add it.</p></div></td></tr>`;
+        return;
+      }
+      tbody.innerHTML = models.map((m) => `
+        <tr>
+          <td><code style="font-weight:700; font-size:13px;">${escapeHtml(m.id)}</code></td>
+          <td class="admin-only-ui"><span class="badge badge-running">${escapeHtml(m.engine)}</span></td>
+          <td style="font-size:12.5px; color:var(--text-secondary);">${escapeHtml(m.capabilities)}</td>
+          <td style="font-size:12.5px; color:var(--text-muted);">${formatBytesHuman(m.sizeBytes)}</td>
+          <td style="text-align:right; white-space:nowrap;">
+            <button type="button" class="btn btn-secondary btn-sm ai-copy-model-btn" data-model="${escapeHtml(m.id)}">Copy ID</button>
+            <button type="button" class="btn btn-primary btn-sm ai-use-model-btn" data-model="${escapeHtml(m.id)}" style="margin-left:6px;">Test</button>
+          </td>
+        </tr>
+      `).join('');
+
+      tbody.querySelectorAll('.ai-copy-model-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          try { await navigator.clipboard.writeText(btn.dataset.model); } catch {}
+          setStatus(`Copied model ID: ${btn.dataset.model}`, 'connected');
+        });
+      });
+      tbody.querySelectorAll('.ai-use-model-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          switchView('playground');
+          setPlaygroundMode('ai');
+          if (sel) sel.value = btn.dataset.model;
+          $('#ai-test-prompt-inp')?.focus();
+        });
+      });
+    }
+  } catch (e) {
+    if ($('#ai-gw-badge')) { $('#ai-gw-badge').textContent = 'Offline'; $('#ai-gw-badge').className = 'badge badge-stopped'; }
+    if (tbody) tbody.innerHTML = `<tr><td colspan="5"><div class="empty-box"><p>${escapeHtml(e.message)}</p></div></td></tr>`;
+  }
+}
+
+$('#ai-refresh-btn')?.addEventListener('click', () => loadAiModelsView());
+$('#ai-copy-url-btn')?.addEventListener('click', async () => {
+  const url = ($('#ai-public-api-url')?.textContent || 'https://ai.iecloudbase.com/v1').trim();
+  const btn = $('#ai-copy-url-btn');
+  try { await navigator.clipboard.writeText(url); } catch {}
+  if (btn) { btn.textContent = 'Copied!'; setTimeout(() => { btn.textContent = 'Copy URL'; }, 1800); }
+  setStatus(`Copied AI API URL: ${url}`, 'connected');
+});
+
+$('#ai-pull-btn')?.addEventListener('click', async () => {
+  const model = ($('#ai-pull-model-inp')?.value || '').trim();
+  if (!model) return setStatus('Enter a model name to pull (e.g. gemma4:12b)', 'error');
+  const btn = $('#ai-pull-btn');
+  btn.disabled = true;
+  btn.textContent = 'Pulling...';
+  try {
+    await resellerFetch('/ai/pull', { method: 'POST', body: JSON.stringify({ model }) });
+    if ($('#ai-pull-model-inp')) $('#ai-pull-model-inp').value = '';
+    setStatus(`Pulled AI model: ${model}`, 'connected');
+    await loadAiModelsView();
+  } catch (e) {
+    setStatus(`Pull failed: ${e.message}`, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '+ Pull Model';
+  }
+});
+
+$('#ai-test-send-btn')?.addEventListener('click', async () => {
+  const model = $('#ai-test-model-select')?.value || 'gemma4:e4b';
+  const prompt = ($('#ai-test-prompt-inp')?.value || '').trim();
+  if (!prompt) return setStatus('Enter a prompt to test', 'error');
+  const btn = $('#ai-test-send-btn');
+  const out = $('#ai-test-output');
+  btn.disabled = true;
+  btn.textContent = 'Running...';
+  if (out) { out.style.display = 'block'; out.textContent = `Running ${model}...`; }
+  try {
+    const res = await resellerFetch('/ai/chat', {
+      method: 'POST',
+      body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }] }),
+    });
+    const text = res?.choices?.[0]?.message?.content || JSON.stringify(res, null, 2);
+    if (out) out.textContent = text;
+    loadAiModelsView();
+  } catch (e) {
+    if (out) out.textContent = `Error: ${e.message}`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Run Prompt';
+  }
+});
 $('#snap-open-create-btn')?.addEventListener('click', () => {
   const card = $('#snap-create-card');
   if (card) card.style.display = card.style.display === 'none' ? 'block' : 'none';
@@ -2205,6 +2500,12 @@ function getPlatformPlansList() {
       specs: 'Isolated Container · Web Terminal',
       where: 'Unlocks in: Sandboxes → + Create Sandbox',
       bullets: ['1 isolated cloud sandbox environment', 'Interactive shell, file browser & previews', 'Custom Domain & Route port binding'],
+    },
+    {
+      id: 'ai_models', title: 'AI Models Pass', badge: 'AI Models', price: pr.aiModels ?? 9,
+      specs: 'Gemma 4 · DeepSeek · Qwen · Llama',
+      where: 'Unlocks in: AI Models & Unified API Keys',
+      bullets: ['Unified AI API endpoint for your apps & agents', 'Includes 1,000,000 tokens/month usage quota', 'Multimodal (Text, Image, Audio, Video & Code)'],
     },
   ];
 }

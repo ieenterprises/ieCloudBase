@@ -2226,9 +2226,10 @@
     </div>
 
     <div class="sidebar-section">
-      <div class="sidebar-search">
-        <input type="text" id="sidebar-search-input" placeholder="Search sandboxes..." />
+      <div class="sidebar-search" style="position:relative;">
+        <input type="text" id="sidebar-search-input" placeholder="Search anything..." autocomplete="off" />
         <span class="kbd-hint">Ctrl K</span>
+        <div id="sidebar-search-results" style="display:none; position:absolute; left:0; right:0; top:calc(100% + 6px); background:#ffffff; border:1px solid var(--border); border-radius:10px; box-shadow:0 12px 30px rgba(15,23,42,0.14); max-height:360px; overflow-y:auto; z-index:200; padding:6px;"></div>
       </div>
 
       <div class="nav-group-label">Compute</div>
@@ -2251,6 +2252,11 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
           <span>Snapshots</span>
           <span class="nav-pill">Soon</span>
+        </li>
+        <li class="nav-item" data-view="aimodels" title="AI Models">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.8L18.5 9.5l-4.7 1.7L12 16l-1.8-4.8L5.5 9.5l4.7-1.7L12 3z"/><path d="M19 15v4M21 17h-4M5 16v3M6.5 17.5h-3"/></svg>
+          <span>AI Models</span>
+          <span class="nav-pill" id="nav-ai-count">0</span>
         </li>
       </ul>
 
@@ -2522,20 +2528,47 @@
       </div>
     </section>
 
-    <!-- VIEW 2: PLAYGROUND PAGE (Quick Sandbox Switcher -> Opens Details) -->
+    <!-- VIEW 2: PLAYGROUND PAGE (Sandboxes + AI Models Unified Playground) -->
     <section id="view-playground" class="view-container">
-      <div class="playground-toolbar">
-        <button class="btn btn-secondary btn-sm" id="back-to-sandboxes-btn">← Sandboxes</button>
-        <span style="font-size:12px; color:var(--text-muted);">Active Sandbox:</span>
-        <select class="select" id="playground-sandbox-select" style="min-width:240px;">
-          <option value="">Select a sandbox...</option>
-        </select>
-        <div class="topbar-spacer"></div>
-        <button class="btn btn-primary btn-sm" id="create-btn">+ Quick Create</button>
+      <div class="playground-toolbar" style="flex-wrap:wrap; gap:10px;">
+        <div style="display:inline-flex; background:#f1f5f9; border:1px solid var(--border); border-radius:8px; padding:3px; gap:4px;">
+          <button type="button" class="btn btn-sm btn-primary" id="pg-mode-sandbox-btn" style="border-radius:6px;">Sandbox Terminal</button>
+          <button type="button" class="btn btn-sm btn-secondary" id="pg-mode-ai-btn" style="border-radius:6px; border:none; background:transparent;">AI Models</button>
+        </div>
+        <div id="pg-sandbox-controls" style="display:flex; align-items:center; gap:8px; flex:1; flex-wrap:wrap;">
+          <button class="btn btn-secondary btn-sm" id="back-to-sandboxes-btn">← Sandboxes</button>
+          <span style="font-size:12px; color:var(--text-muted);">Active Sandbox:</span>
+          <select class="select" id="playground-sandbox-select" style="min-width:220px;">
+            <option value="">Select a sandbox...</option>
+          </select>
+          <div class="topbar-spacer"></div>
+          <button class="btn btn-primary btn-sm" id="create-btn">+ Quick Create</button>
+        </div>
       </div>
-      <div class="empty-box" style="margin-top:48px;">
-        <h3>Select a sandbox above or from Sandboxes</h3>
-        <p>Selecting any sandbox opens its interactive Terminal and Filesystem.</p>
+
+      <div id="playground-sandbox-pane">
+        <div class="empty-box" style="margin-top:48px;">
+          <h3>Select a sandbox above or from Sandboxes</h3>
+          <p>Selecting any sandbox opens its interactive Terminal and Filesystem.</p>
+        </div>
+      </div>
+
+      <div id="playground-ai-pane" style="display:none; padding:20px; max-width:920px;">
+        <div class="dom-card">
+          <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+            <div>
+              <h3 style="margin:0; font-size:16px;">AI Models Playground</h3>
+              <p style="margin:3px 0 0; font-size:12.5px; color:var(--text-secondary);">Test your ieCloudbase AI models interactively (text, code, reasoning, multimodal).</p>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="pg-goto-aimodels-btn">Manage Models →</button>
+          </div>
+          <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:12px;">
+            <select id="ai-test-model-select" class="select" style="min-width:220px;"></select>
+            <input type="text" id="ai-test-prompt-inp" class="input" placeholder="Ask any model anything..." style="flex:1; min-width:240px; margin-bottom:0;" />
+            <button type="button" class="btn btn-primary btn-sm" id="ai-test-send-btn">Run Prompt</button>
+          </div>
+          <pre id="ai-test-output" style="display:none; background:#0f172a; color:#e2e8f0; padding:14px 16px; border-radius:8px; font-family:var(--mono); font-size:12.5px; white-space:pre-wrap; margin:0; max-height:420px; overflow-y:auto;"></pre>
+        </div>
       </div>
     </section>
 
@@ -5700,6 +5733,74 @@ YOUR_HOSTNAME</pre>
       </div>
     </section>
 
+    <!-- VIEW 8B: AI MODELS & UNIFIED GATEWAY -->
+    <section id="view-aimodels" class="view-container">
+      <div class="page-body">
+        <div class="page-header" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+          <div>
+            <h1 style="margin:0; font-size:22px;">AI Models</h1>
+            <p style="margin:4px 0 0; font-size:13px; color:var(--text-secondary);">Run multimodal (text, image, audio, video), code generation, reasoning, embeddings, and agent models from one unified endpoint.</p>
+          </div>
+          <div style="display:flex; gap:8px; align-items:center;">
+            <span class="badge badge-running" id="ai-gw-badge">Connected</span>
+            <button type="button" class="btn btn-secondary btn-sm" id="ai-refresh-btn">Refresh</button>
+          </div>
+        </div>
+
+        <div class="dom-card" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; padding:12px 16px; margin-bottom:16px; background:#f8fafc;">
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; font-size:13px;">
+            <strong style="color:var(--text-primary);">ieCloudbase AI API URL:</strong>
+            <code id="ai-public-api-url" style="background:#ffffff; border:1px solid var(--border); padding:4px 10px; border-radius:6px; font-size:12.5px; color:#0f172a;">https://ai.iecloudbase.com/v1</code>
+            <span style="font-size:12px; color:var(--text-muted);">Pair this URL with your Unified API Key from <strong>API Keys</strong> to power your web applications and AI agents.</span>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="ai-copy-url-btn">Copy URL</button>
+        </div>
+
+        <div class="dom-card" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:16px;">
+          <strong style="font-size:13px;">Pull New AI Model:</strong>
+          <input type="text" id="ai-pull-model-inp" class="input" placeholder="e.g. gemma4:e4b, qwen2.5-coder:3b, or deepseek-r1:7b" style="flex:1; min-width:220px; margin-bottom:0;" />
+          <button type="button" class="btn btn-primary btn-sm" id="ai-pull-btn">+ Pull Model</button>
+        </div>
+
+        <div class="table-card" style="margin-bottom:18px;">
+          <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>MODEL NAME <span class="count-pill" id="ai-table-count">0</span></th>
+                <th class="admin-only-ui">ENGINE</th>
+                <th>CAPABILITIES</th>
+                <th>DISK SIZE</th>
+                <th style="text-align:right;">ACTIONS</th>
+              </tr>
+            </thead>
+            <tbody id="ai-models-tbody">
+              <tr><td colspan="5"><div class="empty-box"><p>Loading AI models...</p></div></td></tr>
+            </tbody>
+          </table>
+          </div>
+          <div class="table-footer">
+            <span id="ai-footer-count">0 of 0 model(s)</span>
+            <span>AI Models</span>
+          </div>
+        </div>
+
+        <div class="dom-card">
+          <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+            <div>
+              <h3 style="margin:0; font-size:15px;">AI Usage &amp; Monthly Quota</h3>
+              <p id="ai-usage-meta" style="margin:3px 0 0; font-size:12.5px; color:var(--text-secondary);">Loading token usage...</p>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="ai-open-playground-btn">Open in Playground →</button>
+          </div>
+          <div style="width:100%; height:10px; background:#e2e8f0; border-radius:999px; overflow:hidden; margin-bottom:8px;">
+            <div id="ai-usage-bar" style="width:0%; height:100%; background:#0f172a; border-radius:999px; transition:width 0.3s ease;"></div>
+          </div>
+          <div id="ai-usage-summary" style="font-size:12.5px; font-weight:600; color:var(--text-primary);">0 / 1,000,000 tokens used</div>
+        </div>
+      </div>
+    </section>
+
     <!-- VIEW 9: BILLING, SUBSCRIPTIONS & ADMIN REVENUE -->
     <section id="view-billing" class="view-container">
       <div class="page-body">
@@ -5739,6 +5840,7 @@ YOUR_HOSTNAME</pre>
             <div><label style="font-size:11.5px; font-weight:600;">Sandbox ($)</label><input type="number" step="0.5" class="input" id="bp-sandbox" style="margin-bottom:0;" /></div>
             <div><label style="font-size:11.5px; font-weight:600;">Email Domain ($)</label><input type="number" step="0.5" class="input" id="bp-email-dom" style="margin-bottom:0;" /></div>
             <div><label style="font-size:11.5px; font-weight:600;">Disk / GB ($)</label><input type="number" step="0.05" class="input" id="bp-disk-gb" style="margin-bottom:0;" /></div>
+            <div><label style="font-size:11.5px; font-weight:600;">AI Models ($)</label><input type="number" step="0.5" class="input" id="bp-ai-models" style="margin-bottom:0;" /></div>
           </div>
           <button type="button" class="btn btn-primary btn-sm" id="billing-save-pricing-btn">Save Pricing &amp; FX Settings</button>
         </div>
