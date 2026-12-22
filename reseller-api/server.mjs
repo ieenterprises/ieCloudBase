@@ -360,7 +360,7 @@ async function dokploy(endpoint, options = {}) {
   return data;
 }
 
-const STALWART_IP = process.env.STALWART_ELASTIC_IP || '13.51.192.94';
+const STALWART_IP = process.env.STALWART_ELASTIC_IP || '46.38.243.208';
 
 function stalwartHttpsFetch(urlPath, { method = 'GET', headers = {}, body = null } = {}) {
   const parsed = new URL(`${STALWART_BASE}${urlPath}`);
@@ -791,7 +791,8 @@ async function getAuthUser(req) {
   const sess = state.sessions?.[token];
   if (!sess || (sess.expiresAt && Date.now() > sess.expiresAt)) return null;
   const user = state.users.find((u) => u.id === sess.userId);
-  return user || null;
+  if (!user || user.suspended) return null;
+  return user;
 }
 
 async function requirePaidOrAdmin(req, res, { action, amountUsd, deferConsume = false }) {
@@ -883,13 +884,75 @@ async function recordResourceOwnership(kind, resourceId, user, { name = '', plan
   await savePlatformState(state);
 }
 
+async function chargeSavedCard(state, userObj, amountUsd, action, description) {
+  const authCode = userObj?.savedCard?.authorization_code;
+  if (!authCode || userObj.savedCard.autoRenew === false || !PAYSTACK_SECRET_KEY || !(amountUsd > 0)) {
+    return { ok: false, reason: 'No reusable card with auto-renew enabled' };
+  }
+  const usdToNgn = Number(state.pricing?.usdToNgn || 1600);
+  const bufPct = Number(state.pricing?.fxBufferPct ?? 4);
+  const amountNgn = Number((amountUsd * usdToNgn * (1 + bufPct / 100)).toFixed(2));
+  const kobo = Math.max(100, Math.round(amountNgn * 100));
+  const ref = `auto_${action}_${crypto.randomBytes(6).toString('hex')}`;
+  try {
+    const r = await fetch('https://api.paystack.co/transaction/charge_authorization', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${PAYSTACK_SECRET_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        authorization_code: authCode,
+        email: userObj.savedCard.email || userObj.email,
+        amount: kobo,
+        currency: 'NGN',
+        reference: ref,
+        metadata: { action, description, amountUsd, autoCharged: true },
+      }),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || d?.data?.status !== 'success') {
+      return { ok: false, reason: d?.data?.gateway_response || d?.message || 'Auto-charge declined' };
+    }
+    const pay = {
+      id: 'pay_' + crypto.randomBytes(6).toString('hex'),
+      reference: d.data.reference || ref,
+      userId: userObj.id,
+      email: userObj.email,
+      action,
+      description,
+      amountUsd: Number(amountUsd),
+      currencyCharged: 'NGN',
+      amountCharged: Number(d.data.amount || kobo) / 100,
+      status: 'success',
+      autoCharged: true,
+      consumed: true,
+      createdAt: new Date().toISOString(),
+    };
+    state.payments.unshift(pay);
+    if (state.payments.length > 500) state.payments = state.payments.slice(0, 500);
+    return { ok: true, payment: pay };
+  } catch (e) {
+    return { ok: false, reason: e.message };
+  }
+}
+
 async function runAutoSuspendSweep() {
   const state = await loadPlatformState();
   const graceMs = 3 * 86400 * 1000;
   const now = Date.now();
+  let changed = false;
   let suspendedCount = 0;
   for (const sub of state.subscriptions) {
-    if (sub.status !== 'active' || !sub.paidUntil || now <= sub.paidUntil + graceMs) continue;
+    if (sub.status !== 'active' || !sub.paidUntil || now <= sub.paidUntil) continue;
+    const owner = (state.users || []).find((u) => u.id === sub.userId);
+    if (owner && owner.role !== 'admin' && owner.savedCard?.authorization_code && owner.savedCard.autoRenew !== false && Number(sub.amountUsd || 0) > 0) {
+      const charged = await chargeSavedCard(state, owner, Number(sub.amountUsd), `renew_${sub.plan || 'service'}`, `Auto-renewal: ${sub.name || sub.plan}`);
+      if (charged.ok) {
+        sub.paidUntil = now + 30 * 86400 * 1000;
+        sub.lastRenewedAt = new Date().toISOString();
+        changed = true;
+        continue;
+      }
+    }
+    if (now <= sub.paidUntil + graceMs) continue;
     try {
       if (sub.resourceKind === 'services') {
         await dokploy('/api/application.stop', { method: 'POST', body: JSON.stringify({ applicationId: sub.resourceId }) }).catch(() => {});
@@ -899,8 +962,9 @@ async function runAutoSuspendSweep() {
     } catch {}
     sub.status = 'suspended';
     suspendedCount++;
+    changed = true;
   }
-  if (suspendedCount > 0) await savePlatformState(state);
+  if (changed) await savePlatformState(state);
   return suspendedCount;
 }
 setInterval(() => { runAutoSuspendSweep().catch(() => {}); }, 6 * 3600 * 1000).unref();
@@ -1377,6 +1441,9 @@ const server = http.createServer(async (req, res) => {
       if (!user || !verifyPlatformPassword(password, user.passwordHash)) {
         return sendJson(res, 401, { error: 'Invalid email or password' });
       }
+      if (user.suspended) {
+        return sendJson(res, 403, { error: 'Your account has been suspended by an administrator. Please contact support.' });
+      }
       if (user.role !== 'admin' && user.emailVerified === false) {
         return sendJson(res, 403, {
           error: 'Please verify your email address before signing in. Check your inbox or click Resend Verification Email.',
@@ -1602,13 +1669,63 @@ const server = http.createServer(async (req, res) => {
         if (state.payments.length > 500) state.payments = state.payments.slice(0, 500);
         await savePlatformState(state);
       }
-      return sendJson(res, 200, { verified: true, reference, payment: pay });
+      const authObj = vd?.data?.authorization;
+      if (authObj?.authorization_code && authObj?.reusable !== false) {
+        const uRec = state.users.find((u) => u.id === user.id);
+        if (uRec) {
+          uRec.savedCard = {
+            authorization_code: authObj.authorization_code,
+            last4: String(authObj.last4 || ''),
+            brand: String(authObj.card_type || authObj.brand || 'Card').trim(),
+            expMonth: String(authObj.exp_month || ''),
+            expYear: String(authObj.exp_year || ''),
+            bank: String(authObj.bank || ''),
+            email: String(vd?.data?.customer?.email || user.email),
+            autoRenew: uRec.savedCard?.autoRenew !== false,
+            updatedAt: new Date().toISOString(),
+          };
+          await savePlatformState(state);
+        }
+      }
+      return sendJson(res, 200, { verified: true, reference, payment: pay, cardSaved: Boolean(authObj?.authorization_code) });
+    }
+
+    if (req.method === 'POST' && pathname === '/billing/card/toggle') {
+      const user = await getAuthUser(req);
+      if (!user) return sendJson(res, 401, { error: 'Sign in required' });
+      const body = await readBody(req);
+      const state = await loadPlatformState();
+      const uRec = state.users.find((u) => u.id === user.id);
+      if (!uRec) return sendJson(res, 404, { error: 'User not found' });
+      if (body.remove) {
+        delete uRec.savedCard;
+      } else if (uRec.savedCard) {
+        uRec.savedCard.autoRenew = Boolean(body.autoRenew);
+      }
+      await savePlatformState(state);
+      return sendJson(res, 200, {
+        savedCard: uRec.savedCard ? {
+          last4: uRec.savedCard.last4,
+          brand: uRec.savedCard.brand,
+          expMonth: uRec.savedCard.expMonth,
+          expYear: uRec.savedCard.expYear,
+          autoRenew: uRec.savedCard.autoRenew !== false,
+        } : null,
+      });
     }
 
     if (req.method === 'GET' && pathname === '/billing/overview') {
       const user = await getAuthUser(req);
       if (!user) return sendJson(res, 401, { error: 'Sign in required' });
       const state = await loadPlatformState();
+      const meRec = state.users.find((u) => u.id === user.id);
+      const maskedCard = meRec?.savedCard ? {
+        last4: meRec.savedCard.last4,
+        brand: meRec.savedCard.brand,
+        expMonth: meRec.savedCard.expMonth,
+        expYear: meRec.savedCard.expYear,
+        autoRenew: meRec.savedCard.autoRenew !== false,
+      } : null;
       if (user.role === 'admin') {
         const activeSubs = state.subscriptions.filter((s) => s.status === 'active');
         const mrrUsd = activeSubs.reduce((sum, s) => sum + Number(s.amountUsd || 0), 0);
@@ -1618,9 +1735,19 @@ const server = http.createServer(async (req, res) => {
           mrrUsd: Number(mrrUsd.toFixed(2)),
           totalRevenueUsd: Number(totalRevenueUsd.toFixed(2)),
           userCount: state.users.length,
+          users: state.users.map((u) => ({
+            id: u.id,
+            name: u.name,
+            email: u.email,
+            role: u.role,
+            emailVerified: u.emailVerified !== false,
+            suspended: Boolean(u.suspended),
+            createdAt: u.createdAt,
+          })),
           payments: state.payments,
           subscriptions: state.subscriptions,
           pricing: state.pricing,
+          savedCard: maskedCard,
         });
       }
       return sendJson(res, 200, {
@@ -1628,6 +1755,7 @@ const server = http.createServer(async (req, res) => {
         payments: state.payments.filter((p) => p.userId === user.id),
         subscriptions: state.subscriptions.filter((s) => s.userId === user.id),
         pricing: state.pricing,
+        savedCard: maskedCard,
       });
     }
 
@@ -1646,6 +1774,46 @@ const server = http.createServer(async (req, res) => {
       if (state.pricing.ratesFromUsd) state.pricing.ratesFromUsd.NGN = state.pricing.usdToNgn;
       await savePlatformState(state);
       return sendJson(res, 200, { saved: true, pricing: state.pricing });
+    }
+
+    if (req.method === 'POST' && pathname === '/admin/users/status') {
+      const user = await getAuthUser(req);
+      if (!user || user.role !== 'admin') return sendJson(res, 403, { error: 'Admin access required' });
+      const body = await readBody(req);
+      const targetId = String(body.userId || '').trim();
+      const suspended = Boolean(body.suspended);
+      const state = await loadPlatformState();
+      const target = state.users.find((u) => u.id === targetId);
+      if (!target) return sendJson(res, 404, { error: 'User not found' });
+      if (target.role === 'admin') return sendJson(res, 400, { error: 'Cannot suspend admin account' });
+      target.suspended = suspended;
+      if (suspended && state.sessions) {
+        for (const [tok, sess] of Object.entries(state.sessions)) {
+          if (sess?.userId === target.id) delete state.sessions[tok];
+        }
+      }
+      await savePlatformState(state);
+      return sendJson(res, 200, { ok: true, userId: target.id, suspended: target.suspended });
+    }
+
+    if (req.method === 'POST' && pathname === '/admin/users/reset-password') {
+      const user = await getAuthUser(req);
+      if (!user || user.role !== 'admin') return sendJson(res, 403, { error: 'Admin access required' });
+      const body = await readBody(req);
+      const targetId = String(body.userId || '').trim();
+      const newPassword = String(body.newPassword || '');
+      if (newPassword.length < 6) return sendJson(res, 400, { error: 'Password must be at least 6 characters' });
+      const state = await loadPlatformState();
+      const target = state.users.find((u) => u.id === targetId);
+      if (!target) return sendJson(res, 404, { error: 'User not found' });
+      target.passwordHash = hashPlatformPassword(newPassword);
+      if (state.sessions) {
+        for (const [tok, sess] of Object.entries(state.sessions)) {
+          if (sess?.userId === target.id) delete state.sessions[tok];
+        }
+      }
+      await savePlatformState(state);
+      return sendJson(res, 200, { ok: true, userId: target.id, email: target.email });
     }
 
     if (req.method === 'POST' && pathname === '/billing/autosuspend') {
@@ -1669,7 +1837,7 @@ const server = http.createServer(async (req, res) => {
         blueprint: state.pricing.prices.blueprint ?? 15,
         email_domain: state.pricing.prices.emailDomain ?? 4,
         sandbox: state.pricing.prices.sandbox ?? 5,
-        ai_models: state.pricing.prices.aiModels ?? 9,
+        ai_models: state.pricing.prices.aiModels ?? 15,
       };
       const amountUsd = planPrices[planId] ?? 7;
       const gate = await requirePaidOrAdmin(req, res, { action: `plan_${planId}`, amountUsd });
@@ -2078,7 +2246,7 @@ const server = http.createServer(async (req, res) => {
           dkimPublicKey: pubKey,
           dnsRecords: [
             { label: 'MX (Inbound Mail)', type: 'MX', host: '@', value: 'mail.iecloudbase.com', answer: 'mail.iecloudbase.com', priority: 10, ttl: 300 },
-            { label: 'SPF (Sender Policy)', type: 'TXT', host: '@', value: 'v=spf1 mx a ip4:13.51.192.94 ~all', answer: 'v=spf1 mx a ip4:13.51.192.94 ~all', ttl: 300 },
+            { label: 'SPF (Sender Policy)', type: 'TXT', host: '@', value: 'v=spf1 mx a ip4:46.38.243.208 ~all', answer: 'v=spf1 mx a ip4:46.38.243.208 ~all', ttl: 300 },
             ...(pubKey ? [{ label: `DKIM (${selector})`, type: 'TXT', host: `${selector}._domainkey`, value: `v=DKIM1; k=rsa; p=${pubKey}`, answer: `v=DKIM1; k=rsa; p=${pubKey}`, ttl: 300 }] : []),
             { label: 'DMARC (Authentication Policy)', type: 'TXT', host: '_dmarc', value: `v=DMARC1; p=quarantine; rua=mailto:admin@${d.name}`, answer: `v=DMARC1; p=quarantine; rua=mailto:admin@${d.name}`, ttl: 300 },
           ],
@@ -2098,11 +2266,11 @@ const server = http.createServer(async (req, res) => {
         outbound: {
           mode: isDirectMode ? 'direct' : 'relay',
           routeTarget: isDirectMode ? 'mx' : 'brevo',
-          ip: '13.51.192.94',
+          ip: '46.38.243.208',
           ptrHost: 'mail.iecloudbase.com',
           ptrValid: true,
           serverHost: 'mail.iecloudbase.com',
-          elasticIp: '13.51.192.94',
+          elasticIp: '46.38.243.208',
           reverseDns: 'mail.iecloudbase.com',
           relayHost: relayRoute?.host || null,
         },
@@ -2683,6 +2851,7 @@ const server = http.createServer(async (req, res) => {
       const userPart = rawUser.includes('@') ? rawUser.split('@')[0] : rawUser;
       const localName = userPart.replace(/[^a-z0-9._-]/g, '');
       const displayName = String(body.displayName || localName).trim();
+      const recoveryEmail = String(body.recoveryEmail || '').trim().toLowerCase();
       const password = String(body.password || '');
 
       if (!localName || localName.length < 2) {
@@ -2736,7 +2905,134 @@ const server = http.createServer(async (req, res) => {
         const notCreated = accCreate[0]?.[1]?.notCreated?.u1;
         return sendJson(res, 400, { error: notCreated?.description || notCreated?.type || 'Failed to create account' });
       }
+      const state = await loadPlatformState();
+      if (!state.mailProfiles) state.mailProfiles = {};
+      state.mailProfiles[address] = {
+        displayName: displayName || localName,
+        recoveryEmail: recoveryEmail || '',
+        updatedAt: new Date().toISOString(),
+      };
+      await savePlatformState(state);
+
+      // Send Welcome Email (not verification) to the new mailbox & optional recovery email
+      const welcomeRecipients = [address];
+      if (recoveryEmail && recoveryEmail.includes('@') && recoveryEmail !== address) welcomeRecipients.push(recoveryEmail);
+      for (const rcpt of welcomeRecipients) {
+        sendSystemBrandedEmail({
+          to: rcpt,
+          subject: `Welcome to ieCloudbase Mail — ${address}`,
+          heading: `Welcome to ieCloudbase Mail, ${displayName || localName}!`,
+          introHtml: `<p>Your new mailbox <strong>${address}</strong> is ready to use immediately.</p><p>You can sign in anytime at <a href="https://mail.iecloudbase.com">mail.iecloudbase.com</a> to send and receive emails, manage contact groups, and customize your signature.</p>`,
+          ctaLabel: 'Open ieCloudbase Mail',
+          ctaUrl: 'https://mail.iecloudbase.com',
+          footerText: 'Welcome to ieCloudbase Mail (noreply@iecloudbase.com).',
+        }).catch(() => {});
+      }
       return sendJson(res, 201, { created: true, id: created.id, address });
+    }
+
+    if (req.method === 'POST' && pathname === '/webmail/forgot-password') {
+      const body = await readBody(req);
+      const mailbox = String(body.email || '').trim().toLowerCase();
+      if (!mailbox || !mailbox.includes('@')) return sendJson(res, 400, { error: 'Enter your mailbox email address' });
+      const state = await loadPlatformState();
+      const recovery = String(state.mailProfiles?.[mailbox]?.recoveryEmail || '').trim().toLowerCase();
+      if (!recovery || !recovery.includes('@')) {
+        return sendJson(res, 400, { error: 'No recovery email is linked to this mailbox. Update it in Mail Settings or contact your administrator.' });
+      }
+      const token = crypto.randomBytes(24).toString('hex');
+      if (!state.webmailResetTokens) state.webmailResetTokens = {};
+      state.webmailResetTokens[token] = { mailbox, expiresAt: Date.now() + 3600 * 1000 };
+      await savePlatformState(state);
+      const origin = resolvePublicAppOrigin(req, body);
+      const resetUrl = `${origin}/?wmResetToken=${encodeURIComponent(token)}`;
+      await sendSystemBrandedEmail({
+        to: recovery,
+        subject: `Reset your ieCloudbase Mail password (${mailbox})`,
+        heading: 'Reset Mailbox Password',
+        introHtml: `<p>We received a request to reset the password for <strong>${mailbox}</strong>.</p><p>Click the button below to choose a new mailbox password (link expires in 1 hour).</p>`,
+        ctaLabel: 'Reset Mailbox Password',
+        ctaUrl: resetUrl,
+      });
+      const masked = recovery.replace(/^(.)(.*)(@.*)$/, (_, a, mid, dom) => `${a}${'*'.repeat(Math.min(5, mid.length))}${dom}`);
+      return sendJson(res, 200, { sent: true, recoveryHint: masked });
+    }
+
+    if (req.method === 'POST' && pathname === '/webmail/reset-password') {
+      const body = await readBody(req);
+      const token = String(body.token || '').trim();
+      const newPassword = String(body.newPassword || '');
+      if (!token) return sendJson(res, 400, { error: 'Reset token is required' });
+      if (newPassword.length < 6) return sendJson(res, 400, { error: 'Password must be at least 6 characters' });
+      const state = await loadPlatformState();
+      const rec = state.webmailResetTokens?.[token];
+      if (!rec || Date.now() > Number(rec.expiresAt || 0)) {
+        return sendJson(res, 400, { error: 'Reset link is invalid or expired' });
+      }
+      const accResp = await stalwartJmap([['x:Account/get', { limit: 500 }, 'a0']]);
+      const target = (accResp?.[0]?.[1]?.list || []).find((a) => {
+        const em = String(a.emailAddress || '').toLowerCase();
+        const nm = String(a.name || '').toLowerCase();
+        return em === rec.mailbox || `${nm}@iecloudbase.com` === rec.mailbox;
+      });
+      if (!target) return sendJson(res, 404, { error: 'Mailbox account not found' });
+      const upd = await stalwartJmap([[
+        'x:Account/set',
+        { update: { [target.id]: { credentials: { '0': { '@type': 'Password', secret: newPassword } } } } },
+        'u0',
+      ]]);
+      if (upd?.[0]?.[1]?.notUpdated?.[target.id]) {
+        return sendJson(res, 400, { error: upd[0][1].notUpdated[target.id].description || 'Failed to update mailbox password' });
+      }
+      delete state.webmailResetTokens[token];
+      await savePlatformState(state);
+      return sendJson(res, 200, { updated: true, mailbox: rec.mailbox });
+    }
+
+    if (req.method === 'POST' && pathname === '/webmail/profile/get') {
+      const { email, password } = await readBody(req);
+      if (!email || !password) return sendJson(res, 400, { error: 'email and password required' });
+      await userJmapSession(email, password);
+      const state = await loadPlatformState();
+      const prof = state.mailProfiles?.[String(email).trim().toLowerCase()] || {};
+      return sendJson(res, 200, {
+        email: String(email).trim().toLowerCase(),
+        displayName: prof.displayName || '',
+        recoveryEmail: prof.recoveryEmail || '',
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/webmail/profile') {
+      const body = await readBody(req);
+      const email = String(body.email || '').trim().toLowerCase();
+      const password = String(body.password || '');
+      if (!email || !password) return sendJson(res, 400, { error: 'Current email and password required' });
+      await userJmapSession(email, password);
+      const displayName = String(body.displayName || '').trim();
+      const recoveryEmail = String(body.recoveryEmail || '').trim().toLowerCase();
+      const newPassword = String(body.newPassword || '');
+      if (newPassword && newPassword.length < 6) {
+        return sendJson(res, 400, { error: 'New password must be at least 6 characters' });
+      }
+      if (newPassword) {
+        const accResp = await stalwartJmap([['x:Account/get', { limit: 500 }, 'a0']]);
+        const target = (accResp?.[0]?.[1]?.list || []).find((a) => {
+          const em = String(a.emailAddress || '').toLowerCase();
+          const nm = String(a.name || '').toLowerCase();
+          return em === email || `${nm}@iecloudbase.com` === email;
+        });
+        if (!target) return sendJson(res, 404, { error: 'Mailbox account not found' });
+        await stalwartJmap([[
+          'x:Account/set',
+          { update: { [target.id]: { description: displayName || target.description, credentials: { '0': { '@type': 'Password', secret: newPassword } } } } },
+          'u0',
+        ]]);
+      }
+      const state = await loadPlatformState();
+      if (!state.mailProfiles) state.mailProfiles = {};
+      state.mailProfiles[email] = { displayName, recoveryEmail, updatedAt: new Date().toISOString() };
+      await savePlatformState(state);
+      return sendJson(res, 200, { saved: true, passwordChanged: Boolean(newPassword), displayName, recoveryEmail });
     }
 
     if (req.method === 'POST' && pathname === '/webmail/login') {
@@ -3439,14 +3735,73 @@ const server = http.createServer(async (req, res) => {
       const id = String(m.id || '');
       const low = id.toLowerCase();
       let capabilities = 'Text · Chat';
-      if (low.includes('gemma4')) capabilities = 'Text · Image · Audio · Video · Code · Agents';
-      else if (low.includes('coder')) capabilities = 'Code Editing · Generation · Agents';
-      else if (low.includes('embed')) capabilities = 'Embeddings · RAG Search';
-      else if (low.includes('llama') || low.includes('deepseek')) capabilities = 'Chat · Reasoning · Tools';
+      let ioIn = 'Text';
+      let ioOut = 'Text';
+      let mediaType = 'text';
+      if (low.includes('sdxl-') || low.includes('flux-')) {
+        capabilities = low.includes('realistic') || low.includes('realism')
+          ? 'SDXL Realistic 1.0 · Photorealistic (GPU)'
+          : low.includes('anime')
+            ? 'SDXL Anime Turbo · Stylized 3D/Anime (GPU)'
+            : low.includes('turbo')
+              ? 'Stability AI SDXL Turbo · Fast Image (GPU)'
+              : 'Stability AI SDXL Base 1.0 · Any Ratio (GPU)';
+        ioIn = 'Text';
+        ioOut = 'Image (PNG/JPG)';
+        mediaType = 'image';
+      } else if (low.includes('bark-small') || low.includes('edge-tts') || low.includes('neural-tts')) {
+        capabilities = low.includes('edge-tts:ng') || low.includes('african')
+          ? 'Microsoft Edge-TTS · Nigerian English'
+          : low.includes('edge-tts:uk') || low.includes('multilingual')
+            ? 'Microsoft Edge-TTS · British English'
+            : low.includes('male')
+              ? 'Suno Bark Small · Male Neural Speech (GPU)'
+              : 'Suno Bark Small · Neural Speech (GPU)';
+        ioIn = 'Text';
+        ioOut = 'Audio (MP3)';
+        mediaType = 'audio';
+      } else if (low.includes('ltx-video') || low.includes('wan2.1') || low.includes('cogvideox') || low.includes('animatediff')) {
+        capabilities = low.includes('ltx')
+          ? 'Real AI Video Diffusion · Fast Motion (GPU)'
+          : low.includes('wan')
+            ? 'Alibaba Wan 2.1 Video Diffusion (GPU)'
+            : low.includes('cogvideox:5b')
+              ? 'CogVideoX 5B High-Detail Video Diffusion (GPU)'
+              : low.includes('animatediff')
+                ? 'AnimateDiff Photorealistic Motion Video (GPU)'
+                : 'CogVideoX 2B Video Diffusion (GPU)';
+        ioIn = 'Text';
+        ioOut = 'AI Motion Video (MP4)';
+        mediaType = 'video';
+      } else if (low.includes('gemma4')) {
+        capabilities = 'Text · Image · Audio · Video · Code · Agents';
+        ioIn = 'Text · Image · Audio · Video · Code';
+        ioOut = 'Text · Code';
+      } else if (low.includes('qwen3') || low.includes('qwen2.5-coder') || low.includes('coder')) {
+        capabilities = 'Code · Game Logic · Motion Director · Agents';
+        ioIn = 'Text · Code';
+        ioOut = 'Code · Text';
+      } else if (low.includes('glm4')) {
+        capabilities = 'Storytelling · Reasoning · Multilingual · Agents';
+        ioIn = 'Text · Code';
+        ioOut = 'Text · Code';
+      } else if (low.includes('embed') || low.includes('minilm') || low.includes('bge-m3')) {
+        capabilities = 'Vector Embeddings · RAG Semantic Search';
+        ioIn = 'Text';
+        ioOut = 'Vector Embeddings';
+      } else if (low.includes('llama') || low.includes('deepseek')) {
+        capabilities = 'Chat · Reasoning · Tools';
+        ioIn = 'Text';
+        ioOut = 'Text · Reasoning';
+      }
       return {
         id,
         engine: m.owned_by === 'colibri' ? 'Colibrì (MoE NVMe)' : 'Ollama',
         capabilities,
+        ioIn,
+        ioOut,
+        ioDirection: `In: ${ioIn} → Out: ${ioOut}`,
+        mediaType,
         sizeBytes: m.size || 0,
       };
     }
@@ -3491,7 +3846,7 @@ const server = http.createServer(async (req, res) => {
           list = list.filter((m) => ownedList.includes(m.id.toLowerCase()) || ownedList.includes(m.id.toLowerCase().replace(/:latest$/, '')));
         }
         const tokensUsed = Number(state.aiUsage?.[authUser?.id] || 0);
-        const tokenLimit = 1000000;
+        const tokenLimit = 3000000;
         const hasActivePass = !isNonAdmin || Boolean(
           (state.subscriptions || []).find(
             (s) => s.userId === authUser.id && s.status === 'active' && String(s.plan || '').toLowerCase() === 'ai_models' && Number(s.paidUntil || 0) > Date.now(),
@@ -3507,35 +3862,104 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
+    async function ensureAiQuotaOrCharge(req, res, authUser, state) {
+      if (authUser.role === 'admin') return true;
+      const tokensUsed = Number(state.aiUsage?.[authUser.id] || 0);
+      const tokenLimit = 3000000;
+      const activeAiSub = (state.subscriptions || []).find(
+        (s) => s.userId === authUser.id && s.status === 'active' && String(s.plan || '').toLowerCase() === 'ai_models' && Number(s.paidUntil || 0) > Date.now(),
+      );
+      if (activeAiSub && tokensUsed < tokenLimit) return true;
+      const aiUsd = state.pricing.prices.aiModels ?? 15;
+      const userRec = (state.users || []).find((u) => u.id === authUser.id);
+      if (userRec?.savedCard?.authorization_code && userRec.savedCard.autoRenew !== false) {
+        const autoRes = await chargeSavedCard(state, userRec, aiUsd, 'ai_models', 'AI Models & Agents Auto-Top-Up (3M tokens)');
+        if (autoRes.ok) {
+          if (!state.aiUsage) state.aiUsage = {};
+          state.aiUsage[authUser.id] = 0;
+          state.subscriptions.unshift({
+            id: 'plan_' + crypto.randomBytes(6).toString('hex'),
+            resourceKind: 'plans',
+            resourceId: 'ai_models_' + Date.now(),
+            userId: authUser.id,
+            email: authUser.email,
+            name: 'AI_MODELS Plan (Auto-Renewed)',
+            plan: 'ai_models',
+            amountUsd: aiUsd,
+            status: 'active',
+            paidUntil: Date.now() + 30 * 86400 * 1000,
+            createdAt: new Date().toISOString(),
+          });
+          await savePlatformState(state);
+          return true;
+        }
+      }
+      const gate = await requirePaidOrAdmin(req, res, { action: 'ai_models', amountUsd: aiUsd });
+      if (!gate.allowed) return false;
+      if (!gate.prePaidSub) {
+        await recordResourceOwnership('plans', 'plan_' + crypto.randomBytes(6).toString('hex'), authUser, {
+          name: 'AI_MODELS Plan',
+          plan: 'ai_models',
+          amountUsd: aiUsd,
+          paymentRef: gate.payment?.reference,
+        });
+      }
+      const fresh = await loadPlatformState();
+      if (!fresh.aiUsage) fresh.aiUsage = {};
+      fresh.aiUsage[authUser.id] = 0;
+      await savePlatformState(fresh);
+      return true;
+    }
+
     if (req.method === 'POST' && pathname === '/ai/chat') {
       const authUser = await getAuthUser(req);
       if (!authUser) return sendJson(res, 401, { error: 'Sign in required' });
       const state = await loadPlatformState();
-      if (authUser.role !== 'admin') {
-        const activeAiSub = (state.subscriptions || []).find(
-          (s) => s.userId === authUser.id && s.status === 'active' && String(s.plan || '').toLowerCase() === 'ai_models' && Number(s.paidUntil || 0) > Date.now(),
-        );
-        if (!activeAiSub) {
-          const aiUsd = state.pricing.prices.aiModels ?? 9;
-          const gate = await requirePaidOrAdmin(req, res, { action: 'ai_models', amountUsd: aiUsd });
-          if (!gate.allowed) return;
-          if (!gate.prePaidSub) {
-            await recordResourceOwnership('plans', 'plan_' + crypto.randomBytes(6).toString('hex'), authUser, {
-              name: 'AI_MODELS Plan',
-              plan: 'ai_models',
-              amountUsd: aiUsd,
-              paymentRef: gate.payment?.reference,
-            });
-          }
-        }
-      }
+      if (!(await ensureAiQuotaOrCharge(req, res, authUser, state))) return;
       const body = await readBody(req);
       const reqModel = body.model || 'gemma4:e4b';
+      const wantsStream = Boolean(body.stream);
       const r = await fetch(`${AI_GATEWAY_BASE}/v1/chat/completions`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${AI_GATEWAY_KEY}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: reqModel, messages: body.messages || [{ role: 'user', content: String(body.prompt || '') }] }),
+        body: JSON.stringify({
+          model: reqModel,
+          messages: body.messages || [{ role: 'user', content: String(body.prompt || '') }],
+          stream: wantsStream,
+        }),
       });
+      if (wantsStream && r.ok && r.body) {
+        res.writeHead(r.status, {
+          'Content-Type': 'text/event-stream',
+          'Cache-Control': 'no-cache',
+          Connection: 'close',
+          'Access-Control-Allow-Origin': '*',
+        });
+        const reader = r.body.getReader();
+        const decoder = new TextDecoder();
+        let streamedChars = 0;
+        let reportedTokens = 0;
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            res.write(value);
+            const chunkStr = decoder.decode(value, { stream: true });
+            streamedChars += chunkStr.length;
+            const mTok = chunkStr.match(/"total_tokens":\s*(\d+)/);
+            if (mTok) reportedTokens = Number(mTok[1]);
+          }
+        } catch {}
+        res.end();
+        const tokens = reportedTokens > 0 ? reportedTokens : Math.max(10, Math.round(streamedChars / 16));
+        if (authUser.id) {
+          const fresh = await loadPlatformState();
+          if (!fresh.aiUsage) fresh.aiUsage = {};
+          fresh.aiUsage[authUser.id] = Number(fresh.aiUsage[authUser.id] || 0) + tokens;
+          await savePlatformState(fresh);
+        }
+        return;
+      }
       const txt = await r.text();
       try {
         const parsed = JSON.parse(txt);
@@ -3549,6 +3973,316 @@ const server = http.createServer(async (req, res) => {
       } catch {}
       res.writeHead(r.status, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
       return res.end(txt);
+    }
+
+    if (req.method === 'POST' && pathname === '/ai/media') {
+      const authUser = await getAuthUser(req);
+      if (!authUser) return sendJson(res, 401, { error: 'Sign in required' });
+      const state = await loadPlatformState();
+      if (!(await ensureAiQuotaOrCharge(req, res, authUser, state))) return;
+      const body = await readBody(req);
+      const r = await fetch(`${AI_GATEWAY_BASE}/v1/media/generate`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${AI_GATEWAY_KEY}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(360000),
+      });
+      const txt = await r.text();
+      if (r.ok && authUser.id) {
+        const mLow = String(body.model || '').toLowerCase();
+        const isVid = mLow.includes('ltx-video') || mLow.includes('wan2.1') || mLow.includes('cogvideox') || mLow.includes('animatediff');
+        const isAud = mLow.includes('bark-small') || mLow.includes('edge-tts') || mLow.includes('neural-tts');
+        const mediaTokenCost = isVid ? 25000 : (isAud ? 3000 : 2500);
+        const fresh = await loadPlatformState();
+        if (!fresh.aiUsage) fresh.aiUsage = {};
+        fresh.aiUsage[authUser.id] = Number(fresh.aiUsage[authUser.id] || 0) + mediaTokenCost;
+        await savePlatformState(fresh);
+      }
+      res.writeHead(r.status, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+      return res.end(txt);
+    }
+
+    const AI_AGENTS = [
+      {
+        id: 'hermes-agent',
+        name: 'Hermes Agent (NousResearch)',
+        role: 'Deep Research · Multi-Step Synthesis · Tool Use',
+        ioIn: 'Topic / Research Goal',
+        ioOut: 'Step-by-Step Plan + Structured Report',
+        backbone: 'Auto-Router (All 24 GPU Models)',
+        baseModel: 'qwen3:8b',
+        systemPrompt: 'You are Hermes Agent (NousResearch), an autonomous deep-research AI agent. Break the goal into clear research steps, verify key facts, and produce a thorough, well-structured executive report.',
+      },
+      {
+        id: 'openclaw',
+        name: 'OpenClaw',
+        role: 'Autonomous Software Engineer · Architecture · Code & Tests',
+        ioIn: 'Feature / Bug / Spec',
+        ioOut: 'Plan + Production Code + Tests',
+        backbone: 'Auto-Router (All 24 GPU Models)',
+        baseModel: 'qwen3:8b',
+        systemPrompt: 'You are OpenClaw, an autonomous senior software engineering agent. Design the architecture, write clean production-ready code, and explain edge cases and verification steps.',
+      },
+      {
+        id: 'trading-agents',
+        name: 'TradingAgents (TauricResearch)',
+        role: 'Forex, Gold, Crypto & Synthetic Indices · Live OHLC + RSI/EMA/MACD/ATR · Entry/SL/TP',
+        ioIn: 'Pair / Symbol / Timeframe (e.g. EURUSD=X, XAUUSD=X, BTC-USD, R_75)',
+        ioOut: 'Live Market Stats + Technicals + Entry / SL / TP Signal',
+        backbone: 'Auto-Router (All 24 GPU Models)',
+        baseModel: 'deepseek-r1:7b',
+        systemPrompt: 'You are TradingAgents (TauricResearch), a multi-analyst quantitative market agent (Technical, Sentiment, Risk Manager). Analyze the live OHLC and indicator data provided, give clear Bias, Entry Zone, Stop Loss, Take Profit 1 & 2, and Risk/Reward. Always include an educational/analytical disclaimer that this is not financial advice.',
+      },
+      {
+        id: 'finrobot',
+        name: 'FinRobot (AI4Finance)',
+        role: 'Equity & Macro Fundamental + Technical Market Research',
+        ioIn: 'Ticker / Asset / Macro Question',
+        ioOut: 'Market Valuation + Technicals + Risk Assessment',
+        backbone: 'Auto-Router (All 24 GPU Models)',
+        baseModel: 'qwen3:8b',
+        systemPrompt: 'You are FinRobot (AI4Finance), an institutional financial analysis agent. Combine live market data with macro and risk analysis. Always note that outputs are for analytical/educational purposes and not financial advice.',
+      },
+      {
+        id: 'moneyprinter-turbo',
+        name: 'MoneyPrinterTurbo',
+        role: 'Viral Video Script · Storyboard · GPU Voiceover & Visual Prompts',
+        ioIn: 'Video Topic / Brief',
+        ioOut: 'Scene-by-Scene Script + Visual Prompts + Concept Media',
+        backbone: 'Auto-Router (All 24 GPU Models)',
+        baseModel: 'qwen3:8b',
+        systemPrompt: 'You are MoneyPrinterTurbo, an automated video production agent. Write a punchy hook, scene-by-scene narration script, and visual diffusion prompts for each scene.',
+      },
+      {
+        id: 'shortgpt',
+        name: 'ShortGPT (RayVentura)',
+        role: 'Automated Short-Form Video Scripting & Scene Sequencing',
+        ioIn: 'Shorts / Reels Idea',
+        ioOut: 'Shot List + Captions + Narration Script',
+        backbone: 'Auto-Router (All 24 GPU Models)',
+        baseModel: 'gemma4:e4b',
+        systemPrompt: 'You are ShortGPT, an automated short-form video agent. Structure a 30-60s vertical video with pacing, captions, voiceover lines, and B-roll prompts.',
+      },
+      {
+        id: 'crawl4ai',
+        name: 'Crawl4AI',
+        role: 'Live Web Crawling · Clean Markdown Extraction · Page Analysis',
+        ioIn: 'URL + Extraction Goal',
+        ioOut: 'Cleaned Page Content + Structured Summary',
+        backbone: 'Auto-Router (All 24 GPU Models)',
+        baseModel: 'qwen3:8b',
+        systemPrompt: 'You are Crawl4AI, an LLM-friendly web crawling agent. Analyze the fetched web page content accurately and extract the requested insights in clean Markdown.',
+      },
+      {
+        id: 'scrapegraphai',
+        name: 'ScrapeGraphAI',
+        role: 'AI Schema-Driven Web Scraping & Structured JSON Extraction',
+        ioIn: 'URL + Target Fields / Schema',
+        ioOut: 'Structured JSON + Field Summary',
+        backbone: 'Auto-Router (All 24 GPU Models)',
+        baseModel: 'qwen3:8b',
+        systemPrompt: 'You are ScrapeGraphAI, a graph-based web scraping agent. Extract the requested entities and fields from the page content into clean, valid JSON.',
+      },
+      {
+        id: 'browser-use',
+        name: 'Browser-Use',
+        role: 'Autonomous Web Navigation · Action Planning & Extraction',
+        ioIn: 'Web Workflow / Target URL',
+        ioOut: 'Action Plan + Extracted Data / Playwright Steps',
+        backbone: 'Auto-Router (All 24 GPU Models)',
+        baseModel: 'qwen3:8b',
+        systemPrompt: 'You are Browser-Use, an autonomous browser automation agent. Produce exact navigation steps, selectors, and extracted findings.',
+      },
+      {
+        id: 'pandasai',
+        name: 'PandasAI',
+        role: 'Conversational Data Analysis · Python/Pandas Code & Insights',
+        ioIn: 'Dataset / CSV / Analytics Question',
+        ioOut: 'Pandas Analysis + Python Code + Insights',
+        backbone: 'Auto-Router (All 24 GPU Models)',
+        baseModel: 'qwen3:8b',
+        systemPrompt: 'You are PandasAI, a conversational data science agent. Write clean pandas/Python analysis code, summarize key metrics, and highlight anomalies.',
+      },
+      {
+        id: 'open-interpreter',
+        name: 'Open Interpreter',
+        role: 'Code Execution · Shell/Python Automation & Debugging',
+        ioIn: 'Automation / System / Script Task',
+        ioOut: 'Executable Python/Bash + Explanation',
+        backbone: 'Auto-Router (All 24 GPU Models)',
+        baseModel: 'qwen3:8b',
+        systemPrompt: 'You are Open Interpreter, a code-executing assistant. Provide safe, tested Python/shell commands and explain expected output.',
+      },
+      {
+        id: 'gpt-researcher',
+        name: 'GPT Researcher',
+        role: 'Comprehensive Multi-Source Research & Cited Executive Reports',
+        ioIn: 'Research Topic / Question',
+        ioOut: 'Multi-Section Report + Key Findings',
+        backbone: 'Auto-Router (All 24 GPU Models)',
+        baseModel: 'glm4:9b',
+        systemPrompt: 'You are GPT Researcher, an autonomous research agent. Produce a balanced, factual, multi-section report with clear methodology and takeaways.',
+      },
+      {
+        id: 'smolagents',
+        name: 'Smolagents (Hugging Face)',
+        role: 'Lightweight Code-First Tool-Calling Agent',
+        ioIn: 'Task / Tool-Use Problem',
+        ioOut: 'CodeAct Steps + Final Answer',
+        backbone: 'Auto-Router (All 24 GPU Models)',
+        baseModel: 'qwen3:8b',
+        systemPrompt: 'You are Smolagents (Hugging Face CodeAgent). Solve the task using concise Python code steps and clear final output.',
+      },
+      {
+        id: 'aider',
+        name: 'Aider',
+        role: 'Git-Aware AI Pair Programmer · Diffs, Refactors & Bug Fixes',
+        ioIn: 'Codebase Change / Bug / Refactor Request',
+        ioOut: 'Minimal Unified Diff + Verification Commands',
+        backbone: 'Auto-Router (All 24 GPU Models)',
+        baseModel: 'qwen3:8b',
+        systemPrompt: 'You are Aider, an AI pair programming agent. Output clean unified diffs or exact file edits with minimal blast radius and test commands.',
+      },
+      {
+        id: 'crewai',
+        name: 'CrewAI',
+        role: 'Multi-Agent Role-Based Collaboration & Workflow Execution',
+        ioIn: 'Complex Project Goal',
+        ioOut: 'Role Assignments + Collaborative Deliverable',
+        backbone: 'Auto-Router (All 24 GPU Models)',
+        baseModel: 'glm4:9b',
+        systemPrompt: 'You are CrewAI, orchestrating a specialized crew (Researcher, Strategist, Executor). Show each agent role output and the synthesized final deliverable.',
+      },
+    ];
+
+    if (req.method === 'GET' && pathname === '/ai/agents') {
+      const authUser = await getAuthUser(req);
+      if (!authUser) return sendJson(res, 401, { error: 'Sign in required' });
+      return sendJson(res, 200, { agents: AI_AGENTS });
+    }
+
+    if (req.method === 'POST' && pathname === '/ai/agent/run') {
+      const authUser = await getAuthUser(req);
+      if (!authUser) return sendJson(res, 401, { error: 'Sign in required' });
+      const state = await loadPlatformState();
+      if (!(await ensureAiQuotaOrCharge(req, res, authUser, state))) return;
+      const body = await readBody(req);
+      const agentId = String(body.agentId || 'hermes-agent').trim();
+      const prompt = String(body.prompt || '').trim();
+      if (!prompt) return sendJson(res, 400, { error: 'Prompt is required' });
+      const agent = AI_AGENTS.find((a) => a.id === agentId) || AI_AGENTS[0];
+      const pLow = prompt.toLowerCase();
+      let chosenLlm = agent.baseModel;
+      if (/\b(reason|prove|math|logic|debug|why|entry|stop|tp|rsi|macd|forex|synthetic|gold|xau|eurusd|btc)\b/.test(pLow)) chosenLlm = 'deepseek-r1:7b';
+      else if (/\b(code|python|js|typescript|react|api|sql|bug|function|docker)\b/.test(pLow)) chosenLlm = 'qwen3:8b';
+      else if (/\b(image|photo|audio|video|multimodal|translate|story)\b/.test(pLow)) chosenLlm = 'gemma4:e4b';
+      else if (/\b(fast|quick|short|summarize)\b/.test(pLow)) chosenLlm = 'llama3.2:3b';
+
+      let mediaModel = null;
+      if (agent.id === 'moneyprinter-turbo' || agent.id === 'shortgpt' || /\b(generate|create|make)\s+(an?\s+)?(image|picture|photo|logo)\b/.test(pLow)) {
+        mediaModel = /\b(photo|real|portrait)\b/.test(pLow) ? 'sdxl-realistic:1.0' : 'sdxl-turbo:gpu';
+      } else if (/\b(generate|create|make)\s+(an?\s+)?(audio|voice|speech)\b/.test(pLow)) {
+        mediaModel = 'bark-small:gpu';
+      }
+
+      // Try real Netcup agent runtime first (live yfinance/Deriv OHLC + Crawl4AI + Smolagents + Modal GPU)
+      try {
+        const gwRes = await fetch(`${AI_GATEWAY_BASE}/v1/agent/run`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${AI_GATEWAY_KEY}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ agentId: agent.id, agentName: agent.name, prompt, systemPrompt: agent.systemPrompt, model: chosenLlm }),
+          signal: AbortSignal.timeout(180000),
+        });
+        if (gwRes.ok) {
+          const gwData = await gwRes.json();
+          if (gwData && gwData.content) {
+            let media = null;
+            if (mediaModel) {
+              try {
+                const mr = await fetch(`${AI_GATEWAY_BASE}/v1/media/generate`, {
+                  method: 'POST',
+                  headers: { Authorization: `Bearer ${AI_GATEWAY_KEY}`, 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ model: mediaModel, prompt: prompt.slice(0, 180), aspectRatio: '16:9' }),
+                  signal: AbortSignal.timeout(120000),
+                });
+                if (mr.ok) media = await mr.json().catch(() => null);
+              } catch {}
+            }
+            const tokens = Math.max(200, Number(gwData.tokens || 350)) + (media ? 2500 : 0);
+            if (authUser.id) {
+              const fresh = await loadPlatformState();
+              if (!fresh.aiUsage) fresh.aiUsage = {};
+              fresh.aiUsage[authUser.id] = Number(fresh.aiUsage[authUser.id] || 0) + tokens;
+              await savePlatformState(fresh);
+            }
+            return sendJson(res, 200, {
+              agent: agent.id,
+              backbone: gwData.model || chosenLlm,
+              reasoning: gwData.reasoning || gwData.steps || '',
+              content: gwData.content,
+              media,
+              tokens,
+            });
+          }
+        }
+      } catch {}
+
+      // Step 1: Plan & Execute via dynamically selected Modal GPU LLM
+      const planPrompt = `Goal: ${prompt}\n\nFirst list 3 concise numbered execution steps you are taking, then provide the complete final deliverable.`;
+      const r = await fetch(`${AI_GATEWAY_BASE}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${AI_GATEWAY_KEY}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: chosenLlm,
+          messages: [
+            { role: 'system', content: agent.systemPrompt },
+            { role: 'user', content: planPrompt },
+          ],
+          stream: false,
+        }),
+        signal: AbortSignal.timeout(180000),
+      });
+      const data = await r.json().catch(() => ({}));
+      const msg = data?.choices?.[0]?.message || {};
+      const reasoning = msg.reasoning || msg.reasoning_content || '';
+      const content = msg.content || data?.error || 'Agent completed with empty output.';
+
+      // Step 2: Invoke GPU Media tool when task calls for image/audio
+      let media = null;
+      if (mediaModel) {
+        try {
+          const mr = await fetch(`${AI_GATEWAY_BASE}/v1/media/generate`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${AI_GATEWAY_KEY}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ model: mediaModel, prompt: prompt.slice(0, 180), aspectRatio: '16:9' }),
+            signal: AbortSignal.timeout(120000),
+          });
+          if (mr.ok) media = await mr.json().catch(() => null);
+        } catch {}
+      }
+
+      const tokens = Math.max(200, Number(data?.usage?.total_tokens || 250)) + (media ? 2500 : 0);
+      if (authUser.id) {
+        const fresh = await loadPlatformState();
+        if (!fresh.aiUsage) fresh.aiUsage = {};
+        fresh.aiUsage[authUser.id] = Number(fresh.aiUsage[authUser.id] || 0) + tokens;
+        await savePlatformState(fresh);
+      }
+
+      const stepsText = [
+        `[Agent] ${agent.name} (${agent.id})`,
+        `[Auto-Router] Selected ${chosenLlm} on Modal GPU${mediaModel ? ` + ${mediaModel}` : ''}`,
+        `[Step 1] Goal decomposed & planned`,
+        media ? `[Step 2] Generated media asset via ${mediaModel} (Modal GPU)` : `[Step 2] Executed reasoning & synthesis via ${chosenLlm} (Modal GPU)`,
+        reasoning ? `\n--- Model Reasoning ---\n${reasoning}` : '',
+      ].filter(Boolean).join('\n');
+
+      return sendJson(res, 200, {
+        agent: agent.id,
+        stepsText,
+        finalOutput: content,
+        media,
+      });
     }
 
     if (req.method === 'POST' && pathname === '/ai/pull') {
@@ -3623,8 +4357,37 @@ const server = http.createServer(async (req, res) => {
       const hasAiPlan = (state.subscriptions || []).some(
         (s) => s.userId === entry.userId && s.status === 'active' && String(s.plan || '').toLowerCase() === 'ai_models' && Number(s.paidUntil || 0) > Date.now(),
       );
-      if (!hasAiPlan) {
-        return sendJson(res, 402, { allowed: false, error: 'Active AI Models Pass required. Subscribe in ieCloudbase Billing & Account.' });
+      if (!hasAiPlan || Number(state.aiUsage?.[entry.userId] || 0) >= 3000000) {
+        const uRec = (state.users || []).find((u) => u.id === entry.userId);
+        const aiUsd = state.pricing.prices.aiModels ?? 15;
+        if (uRec?.savedCard?.authorization_code && uRec.savedCard.autoRenew !== false) {
+          const autoRes = await chargeSavedCard(state, uRec, aiUsd, 'ai_models', 'AI Models & Agents API Auto-Top-Up (3M tokens)');
+          if (autoRes.ok) {
+            if (!state.aiUsage) state.aiUsage = {};
+            state.aiUsage[entry.userId] = 0;
+            state.subscriptions.unshift({
+              id: 'plan_' + crypto.randomBytes(6).toString('hex'),
+              resourceKind: 'plans',
+              resourceId: 'ai_models_' + Date.now(),
+              userId: entry.userId,
+              email: entry.email,
+              name: 'AI_MODELS Plan (Auto-Renewed)',
+              plan: 'ai_models',
+              amountUsd: aiUsd,
+              status: 'active',
+              paidUntil: Date.now() + 30 * 86400 * 1000,
+              createdAt: new Date().toISOString(),
+            });
+            await savePlatformState(state);
+            return sendJson(res, 200, { allowed: true, role: 'user', email: entry.email });
+          }
+        }
+        return sendJson(res, 402, {
+          allowed: false,
+          error: !hasAiPlan
+            ? 'Active AI Models Pass required. Subscribe in ieCloudbase Billing & Account.'
+            : 'Monthly 3,000,000 token quota reached. Renew AI Models Pass in ieCloudbase Billing & Account.',
+        });
       }
       return sendJson(res, 200, { allowed: true, role: 'user', email: entry.email });
     }

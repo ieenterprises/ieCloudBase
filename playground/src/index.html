@@ -2253,9 +2253,9 @@
           <span>Snapshots</span>
           <span class="nav-pill">Soon</span>
         </li>
-        <li class="nav-item" data-view="aimodels" title="AI Models">
+        <li class="nav-item" data-view="aimodels" title="AI Models &amp; Agents">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.8L18.5 9.5l-4.7 1.7L12 16l-1.8-4.8L5.5 9.5l4.7-1.7L12 3z"/><path d="M19 15v4M21 17h-4M5 16v3M6.5 17.5h-3"/></svg>
-          <span>AI Models</span>
+          <span>AI Models &amp; Agents</span>
           <span class="nav-pill" id="nav-ai-count">0</span>
         </li>
       </ul>
@@ -2533,7 +2533,7 @@
       <div class="playground-toolbar" style="flex-wrap:wrap; gap:10px;">
         <div style="display:inline-flex; background:#f1f5f9; border:1px solid var(--border); border-radius:8px; padding:3px; gap:4px;">
           <button type="button" class="btn btn-sm btn-primary" id="pg-mode-sandbox-btn" style="border-radius:6px;">Sandbox Terminal</button>
-          <button type="button" class="btn btn-sm btn-secondary" id="pg-mode-ai-btn" style="border-radius:6px; border:none; background:transparent;">AI Models</button>
+          <button type="button" class="btn btn-sm btn-secondary" id="pg-mode-ai-btn" style="border-radius:6px; border:none; background:transparent;">AI Models &amp; Agents</button>
         </div>
         <div id="pg-sandbox-controls" style="display:flex; align-items:center; gap:8px; flex:1; flex-wrap:wrap;">
           <button class="btn btn-secondary btn-sm" id="back-to-sandboxes-btn">← Sandboxes</button>
@@ -2553,21 +2553,56 @@
         </div>
       </div>
 
-      <div id="playground-ai-pane" style="display:none; padding:20px; max-width:920px;">
-        <div class="dom-card">
+      <div id="playground-ai-pane" style="display:none; flex:1; min-height:0; overflow-y:auto; padding:20px;">
+        <div class="dom-card" style="max-width:920px;">
           <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
             <div>
-              <h3 style="margin:0; font-size:16px;">AI Models Playground</h3>
-              <p style="margin:3px 0 0; font-size:12.5px; color:var(--text-secondary);">Test your ieCloudbase AI models interactively (text, code, reasoning, multimodal).</p>
+              <h3 style="margin:0; font-size:16px;">AI Models &amp; Agents Playground</h3>
+              <p style="margin:3px 0 0; font-size:12.5px; color:var(--text-secondary);">Stream text &amp; code live, run autonomous AI agents, attach Image / Video / Audio, or generate Images, Audio &amp; Videos.</p>
             </div>
-            <button type="button" class="btn btn-secondary btn-sm" id="pg-goto-aimodels-btn">Manage Models →</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="pg-goto-aimodels-btn">Manage Models &amp; Agents →</button>
           </div>
-          <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:12px;">
+          <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:10px; align-items:center;">
             <select id="ai-test-model-select" class="select" style="min-width:220px;"></select>
-            <input type="text" id="ai-test-prompt-inp" class="input" placeholder="Ask any model anything..." style="flex:1; min-width:240px; margin-bottom:0;" />
+            <input type="file" id="ai-media-input" accept="image/*,video/*,audio/*" style="display:none;" />
+            <button type="button" class="btn btn-secondary btn-sm" id="ai-attach-media-btn">+ Attach Image / Video / Audio</button>
+            <div id="ai-gen-options" style="display:none; gap:8px; align-items:center; flex-wrap:wrap;">
+              <select id="ai-aspect-select" class="select" title="Aspect Ratio" style="min-width:110px;">
+                <option value="1:1">1:1 Square</option>
+                <option value="16:9">16:9 Landscape</option>
+                <option value="9:16">9:16 Portrait</option>
+                <option value="4:3">4:3 Standard</option>
+                <option value="3:2">3:2 Photo</option>
+                <option value="21:9">21:9 Cinema</option>
+              </select>
+              <select id="ai-duration-select" class="select" title="Video Duration" style="min-width:110px; display:none;">
+                <option value="10">10 sec</option>
+                <option value="30">30 sec</option>
+                <option value="60">60 sec (1m)</option>
+                <option value="120">120 sec (2m)</option>
+                <option value="180">180 sec (3m)</option>
+              </select>
+              <select id="ai-voice-select" class="select" title="Voice" style="min-width:185px; display:none;">
+                <option value="en-US-AriaNeural">Female · US (Aria)</option>
+                <option value="en-US-GuyNeural">Male · US (Guy)</option>
+                <option value="en-NG-AbeoNeural">Male · Nigerian (Abeo)</option>
+                <option value="en-NG-EzinneNeural">Female · Nigerian (Ezinne)</option>
+                <option value="en-GB-RyanNeural">Male · British (Ryan)</option>
+                <option value="en-GB-SoniaNeural">Female · British (Sonia)</option>
+              </select>
+            </div>
+          </div>
+          <div id="ai-media-preview" style="display:none; align-items:center; gap:10px; padding:8px 12px; background:#f8fafc; border:1px solid var(--border); border-radius:8px; margin-bottom:10px; font-size:12.5px;"></div>
+          <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:12px;">
+            <input type="text" id="ai-test-prompt-inp" class="input" placeholder="Enter a prompt (or describe what to generate / analyze)..." style="flex:1; min-width:240px; margin-bottom:0;" />
             <button type="button" class="btn btn-primary btn-sm" id="ai-test-send-btn">Run Prompt</button>
           </div>
+          <details id="ai-thinking-details" style="display:none; margin-bottom:10px; background:#f8fafc; border:1px solid var(--border); border-radius:8px; padding:8px 12px;">
+            <summary id="ai-thinking-summary" style="cursor:pointer; font-size:12.5px; font-weight:600; color:var(--text-secondary); user-select:none;">Thinking process</summary>
+            <pre id="ai-thinking-output" style="margin:8px 0 0; font-family:var(--mono); font-size:12px; color:#475569; white-space:pre-wrap; max-height:220px; overflow-y:auto;"></pre>
+          </details>
           <pre id="ai-test-output" style="display:none; background:#0f172a; color:#e2e8f0; padding:14px 16px; border-radius:8px; font-family:var(--mono); font-size:12.5px; white-space:pre-wrap; margin:0; max-height:420px; overflow-y:auto;"></pre>
+          <div id="ai-media-output" style="display:none; margin-top:12px; padding:14px; background:#f8fafc; border:1px solid var(--border); border-radius:10px;"></div>
         </div>
       </div>
     </section>
@@ -5025,7 +5060,7 @@
                     </div>
                   </div>
                   <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:14px;">
-                    <button type="button" class="btn btn-primary btn-sm" id="dns-point-ec2-btn">Show DNS Templates (Point to 13.51.192.94)</button>
+                    <button type="button" class="btn btn-primary btn-sm" id="dns-point-ec2-btn">Show DNS Templates (Point to 46.38.243.208)</button>
                     <button type="button" class="btn btn-secondary btn-sm" id="dns-delete-selected-btn">Delete Selected Records</button>
                     <button type="button" class="btn btn-secondary btn-sm" id="dns-export-csv-btn" style="margin-left:auto;">Export DNS Records (CSV)</button>
                   </div>
@@ -5059,7 +5094,7 @@
                       <option value="ANAME">ANAME</option>
                     </select>
                     <input class="input" type="text" id="dns-host-input" placeholder="Host (blank = root, * = wildcard)" style="width:180px; margin-bottom:0;" />
-                    <input class="input" type="text" id="dns-answer-input" placeholder="Answer (e.g. 13.51.192.94)" style="flex:1; min-width:160px; margin-bottom:0;" />
+                    <input class="input" type="text" id="dns-answer-input" placeholder="Answer (e.g. 46.38.243.208)" style="flex:1; min-width:160px; margin-bottom:0;" />
                     <input class="input" type="number" id="dns-ttl-input" value="300" style="width:80px; margin-bottom:0;" />
                     <input class="input" type="number" id="dns-prio-input" placeholder="Prio" style="width:70px; margin-bottom:0;" />
                     <button class="btn btn-primary btn-sm" id="dns-add-btn">Add Record</button>
@@ -5161,7 +5196,7 @@ YOUR_HOSTNAME</pre>
                   <p class="page-subtitle" style="margin-bottom:12px;">Register custom vanity nameservers (e.g., <code>ns1.yourdomain.com</code>) pointing to your server IP.</p>
                   <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px;">
                     <input class="input" type="text" id="nsreg-host" placeholder="Hostname (e.g. ns1)" style="width:180px; margin-bottom:0;" />
-                    <input class="input" type="text" id="nsreg-ip" placeholder="IP Address (e.g. 13.51.192.94)" style="flex:1; min-width:180px; margin-bottom:0;" />
+                    <input class="input" type="text" id="nsreg-ip" placeholder="IP Address (e.g. 46.38.243.208)" style="flex:1; min-width:180px; margin-bottom:0;" />
                     <button type="button" class="btn btn-primary btn-sm" id="nsreg-add-btn">Register New Nameserver</button>
                   </div>
                   <div class="table-scroll" style="border:1px solid var(--border); border-radius:8px;">
@@ -5226,7 +5261,7 @@ YOUR_HOSTNAME</pre>
         <!-- Outbound Delivery Engine Banner (1-Click Direct Port 25 vs SMTP Relay Switcher) -->
         <div class="dom-card admin-only-ui" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; padding:14px 18px; margin-bottom:20px; background:#f8fafc;">
           <div style="font-size:12.5px; color:var(--text-secondary); line-height:1.6;">
-            <div>Mail Engine: <strong style="color:var(--text-primary);">mail.iecloudbase.com</strong> &nbsp;·&nbsp; Elastic IP: <code id="mail-engine-ip">13.51.192.94</code> &nbsp;·&nbsp; Reverse DNS (PTR): <code id="mail-engine-ptr">mail.iecloudbase.com</code> <span class="paas-health-pill ok" style="margin:0 0 0 4px; padding:2px 7px; font-size:11px;">✓ Verified</span></div>
+            <div>Mail Engine: <strong style="color:var(--text-primary);">mail.iecloudbase.com</strong> &nbsp;·&nbsp; Server IP: <code id="mail-engine-ip">46.38.243.208</code> &nbsp;·&nbsp; Reverse DNS (PTR): <code id="mail-engine-ptr">mail.iecloudbase.com</code> <span class="paas-health-pill ok" style="margin:0 0 0 4px; padding:2px 7px; font-size:11px;">✓ Verified</span></div>
           </div>
           <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
             <span style="font-size:12px; font-weight:700; color:var(--text-secondary);">Outbound Delivery:</span>
@@ -5512,9 +5547,24 @@ YOUR_HOSTNAME</pre>
             <label class="field-label" for="wm-email-input">Email Address</label>
             <input class="input" type="text" id="wm-email-input" placeholder="admin@iecloudbase.com" />
             <label class="field-label" for="wm-pass-input">Password</label>
-            <input class="input" type="password" id="wm-pass-input" placeholder="Mailbox password" />
+            <div style="position:relative; margin-bottom:6px;">
+              <input class="input" type="password" id="wm-pass-input" placeholder="Mailbox password" style="margin-bottom:0; padding-right:38px;" />
+              <button type="button" class="icon-btn pw-eye-btn" data-pw-target="wm-pass-input" title="Show/hide password" style="position:absolute; right:4px; top:50%; transform:translateY(-50%); width:30px; height:30px; border:none; background:transparent; color:var(--text-secondary); cursor:pointer;"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
+            </div>
+            <div style="display:flex; justify-content:flex-end; margin-bottom:10px;">
+              <button type="button" id="wm-forgot-link" style="background:none; border:none; padding:0; color:var(--accent); font-size:12px; font-weight:600; cursor:pointer;">Forgot password?</button>
+            </div>
             <button class="btn btn-primary" id="wm-login-btn" style="width:100%; margin-top:4px;">Sign In to Inbox</button>
             <div id="wm-portal-signup-hint" style="display:none; margin-top:10px; font-size:12px; color:var(--text-muted); text-align:center;">Need a personal <code>@iecloudbase.com</code> email? <a href="https://mail.iecloudbase.com" target="_blank" style="color:var(--accent); font-weight:600; text-decoration:none;">Create one at mail.iecloudbase.com →</a></div>
+          </div>
+
+          <div id="wm-forgot-box" style="display:none;">
+            <p style="margin:0 0 10px; font-size:12.5px; color:var(--text-secondary);">Enter your mailbox email address and we'll send a password reset link to your linked recovery email.</p>
+            <label class="field-label" for="wm-forgot-email">Mailbox Email Address</label>
+            <input class="input" type="email" id="wm-forgot-email" placeholder="you@iecloudbase.com" />
+            <div id="wm-forgot-msg" style="display:none; margin-bottom:10px; font-size:12px; padding:8px 10px; border-radius:8px;"></div>
+            <button type="button" class="btn btn-primary" id="wm-forgot-send-btn" style="width:100%; margin-bottom:8px;">Send Reset Link</button>
+            <button type="button" class="btn btn-secondary" id="wm-forgot-back-btn" style="width:100%;">← Back to Sign In</button>
           </div>
 
           <div id="wm-signup-form" style="display:none;">
@@ -5525,10 +5575,18 @@ YOUR_HOSTNAME</pre>
               <input class="input" type="text" id="wm-signup-user" placeholder="e.g. john.doe" style="flex:1; margin-bottom:0;" />
               <span style="font-size:12.5px; font-weight:600; color:var(--text-secondary); background:#f1f5f9; border:1px solid var(--border); border-radius:8px; padding:8px 10px; white-space:nowrap;">@iecloudbase.com</span>
             </div>
+            <label class="field-label" for="wm-signup-recovery">Recovery Email (for password reset)</label>
+            <input class="input" type="email" id="wm-signup-recovery" placeholder="e.g. you@gmail.com" />
             <label class="field-label" for="wm-signup-pass">Password</label>
-            <input class="input" type="password" id="wm-signup-pass" placeholder="At least 6 characters" />
+            <div style="position:relative; margin-bottom:10px;">
+              <input class="input" type="password" id="wm-signup-pass" placeholder="At least 6 characters" style="margin-bottom:0; padding-right:38px;" />
+              <button type="button" class="icon-btn pw-eye-btn" data-pw-target="wm-signup-pass" title="Show/hide password" style="position:absolute; right:4px; top:50%; transform:translateY(-50%); width:30px; height:30px; border:none; background:transparent; color:var(--text-secondary); cursor:pointer;"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
+            </div>
             <label class="field-label" for="wm-signup-pass2">Confirm Password</label>
-            <input class="input" type="password" id="wm-signup-pass2" placeholder="Re-enter password" />
+            <div style="position:relative; margin-bottom:10px;">
+              <input class="input" type="password" id="wm-signup-pass2" placeholder="Re-enter password" style="margin-bottom:0; padding-right:38px;" />
+              <button type="button" class="icon-btn pw-eye-btn" data-pw-target="wm-signup-pass2" title="Show/hide password" style="position:absolute; right:4px; top:50%; transform:translateY(-50%); width:30px; height:30px; border:none; background:transparent; color:var(--text-secondary); cursor:pointer;"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
+            </div>
             <button class="btn btn-primary" id="wm-signup-btn" style="width:100%; margin-top:4px;">Create @iecloudbase.com Account</button>
           </div>
 
@@ -5542,8 +5600,7 @@ YOUR_HOSTNAME</pre>
         <div class="wm-folders">
           <button class="btn btn-primary" id="wm-compose-btn" style="width:100%; margin-bottom:8px;">+ Compose</button>
           <div id="wm-folders-list" style="display:flex; flex-direction:column; gap:2px;"></div>
-          <button type="button" class="btn btn-secondary btn-sm" id="wm-contact-groups-btn" style="width:100%; margin-top:10px; justify-content:flex-start;">👥 Contact Groups</button>
-          <button type="button" class="btn btn-secondary btn-sm" id="wm-signature-btn" style="width:100%; margin-top:6px; justify-content:flex-start;">🏢 Business Signature</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="wm-settings-btn" style="width:100%; margin-top:10px; justify-content:flex-start;">⚙️ Mail Settings</button>
           <div style="flex:1;"></div>
           <div style="padding:10px 8px; border-top:1px solid var(--border); font-size:11px; color:var(--text-muted);">
             <div id="wm-signed-email" style="font-weight:600; color:var(--text-primary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-bottom:6px;"></div>
@@ -5569,6 +5626,66 @@ YOUR_HOSTNAME</pre>
         </div>
       </div>
     </section>
+
+    <!-- MODAL: WEBMAIL SETTINGS (PROFILE, PASSWORD, SIGNATURE & CONTACT GROUPS) -->
+    <div class="drawer-backdrop" id="wm-settings-modal-backdrop" style="align-items:center; justify-content:center;">
+      <div style="background:#ffffff; border:1px solid var(--border); border-radius:12px; width:520px; max-width:94vw; box-shadow:0 20px 50px rgba(15,23,42,0.18); overflow:hidden;">
+        <div style="padding:18px 24px 14px; border-bottom:1px solid #f1f5f9; display:flex; align-items:center; justify-content:space-between;">
+          <h2 style="margin:0; font-size:18px; font-weight:700;">Mail Settings</h2>
+          <button type="button" class="icon-btn" id="wm-settings-modal-close">✕</button>
+        </div>
+        <div style="padding:18px 24px; display:flex; flex-direction:column; gap:14px; max-height:76vh; overflow-y:auto;">
+          <div style="background:#f8fafc; border:1px solid var(--border); border-radius:10px; padding:14px; display:flex; flex-direction:column; gap:10px;">
+            <strong style="font-size:13.5px;">Profile &amp; Mailbox Password</strong>
+            <div>
+              <label class="field-label" for="wm-settings-name">Display Name</label>
+              <input type="text" class="input" id="wm-settings-name" placeholder="Your full name" style="margin-bottom:0;" />
+            </div>
+            <div>
+              <label class="field-label" for="wm-settings-recovery">Recovery Email (for Forgot Password)</label>
+              <input type="email" class="input" id="wm-settings-recovery" placeholder="e.g. you@gmail.com" style="margin-bottom:0;" />
+            </div>
+            <div>
+              <label class="field-label" for="wm-settings-new-pass">New Mailbox Password (optional)</label>
+              <div style="position:relative;">
+                <input type="password" class="input" id="wm-settings-new-pass" placeholder="Leave blank to keep current" style="margin-bottom:0; padding-right:38px;" />
+                <button type="button" class="icon-btn pw-eye-btn" data-pw-target="wm-settings-new-pass" title="Show/hide password" style="position:absolute; right:4px; top:50%; transform:translateY(-50%); width:30px; height:30px; border:none; background:transparent; color:var(--text-secondary); cursor:pointer;"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
+              </div>
+            </div>
+            <div style="display:flex; justify-content:flex-end;">
+              <button type="button" class="btn btn-primary btn-sm" id="wm-settings-save-btn">Save Profile &amp; Password</button>
+            </div>
+          </div>
+
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+            <button type="button" class="btn btn-secondary" id="wm-signature-btn" style="justify-content:center;">🏢 Business Signature</button>
+            <button type="button" class="btn btn-secondary" id="wm-contact-groups-btn" style="justify-content:center;">👥 Contact Groups</button>
+          </div>
+        </div>
+        <div style="padding:12px 24px 16px; border-top:1px solid #f1f5f9; display:flex; justify-content:flex-end;">
+          <button type="button" class="btn btn-secondary" id="wm-settings-modal-done">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL: WEBMAIL PASSWORD RESET (FROM RECOVERY EMAIL LINK) -->
+    <div class="drawer-backdrop" id="wm-reset-modal-backdrop" style="align-items:center; justify-content:center; z-index:2600;">
+      <div style="background:#ffffff; border:1px solid var(--border); border-radius:12px; width:420px; max-width:94vw; box-shadow:0 20px 50px rgba(15,23,42,0.22); overflow:hidden;">
+        <div style="padding:18px 22px 14px; border-bottom:1px solid #f1f5f9; display:flex; align-items:center; justify-content:space-between;">
+          <h2 style="margin:0; font-size:17px; font-weight:700;">Reset Mailbox Password</h2>
+          <button type="button" class="icon-btn" id="wm-reset-modal-close">✕</button>
+        </div>
+        <div style="padding:18px 22px; display:flex; flex-direction:column; gap:10px;">
+          <label class="field-label" for="wm-reset-new-pass">New Mailbox Password</label>
+          <div style="position:relative;">
+            <input type="password" class="input" id="wm-reset-new-pass" placeholder="At least 6 characters" style="margin-bottom:0; padding-right:38px;" />
+            <button type="button" class="icon-btn pw-eye-btn" data-pw-target="wm-reset-new-pass" title="Show/hide password" style="position:absolute; right:4px; top:50%; transform:translateY(-50%); width:30px; height:30px; border:none; background:transparent; color:var(--text-secondary); cursor:pointer;"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
+          </div>
+          <div id="wm-reset-msg" style="display:none; font-size:12px; padding:8px 10px; border-radius:8px;"></div>
+          <button type="button" class="btn btn-primary" id="wm-reset-save-btn">Update Mailbox Password</button>
+        </div>
+      </div>
+    </div>
 
     <!-- MODAL: PERSONAL CONTACT GROUPS (WEBMAIL) -->
     <div class="drawer-backdrop" id="wm-contact-groups-modal-backdrop" style="align-items:center; justify-content:center;">
@@ -5738,7 +5855,7 @@ YOUR_HOSTNAME</pre>
       <div class="page-body">
         <div class="page-header" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
           <div>
-            <h1 style="margin:0; font-size:22px;">AI Models</h1>
+            <h1 style="margin:0; font-size:22px;">AI Models &amp; Agents</h1>
             <p style="margin:4px 0 0; font-size:13px; color:var(--text-secondary);">Run multimodal (text, image, audio, video), code generation, reasoning, embeddings, and agent models from one unified endpoint.</p>
           </div>
           <div style="display:flex; gap:8px; align-items:center;">
@@ -5762,6 +5879,15 @@ YOUR_HOSTNAME</pre>
           <button type="button" class="btn btn-primary btn-sm" id="ai-pull-btn">+ Pull Model</button>
         </div>
 
+        <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+          <div style="display:inline-flex; background:#f1f5f9; border:1px solid var(--border); border-radius:8px; padding:3px; gap:4px;">
+            <button type="button" class="btn btn-sm btn-primary" id="ai-tab-models-btn" style="border-radius:6px;">Models <span class="count-pill" id="ai-tab-models-pill" style="margin-left:4px;">0</span></button>
+            <button type="button" class="btn btn-sm btn-secondary" id="ai-tab-agents-btn" style="border-radius:6px; border:none; background:transparent;">AI Agents <span class="count-pill" id="ai-tab-agents-pill" style="margin-left:4px;">5</span></button>
+          </div>
+          <span style="font-size:12px; color:var(--text-muted);">Autonomous multi-step agents &amp; GPU models powered by ieCloudbase</span>
+        </div>
+
+        <div id="ai-models-tab-pane">
         <div class="table-card" style="margin-bottom:18px;">
           <div class="table-scroll">
           <table>
@@ -5770,6 +5896,7 @@ YOUR_HOSTNAME</pre>
                 <th>MODEL NAME <span class="count-pill" id="ai-table-count">0</span></th>
                 <th class="admin-only-ui">ENGINE</th>
                 <th>CAPABILITIES</th>
+                <th>INPUT / OUTPUT</th>
                 <th>DISK SIZE</th>
                 <th style="text-align:right;">ACTIONS</th>
               </tr>
@@ -5784,6 +5911,32 @@ YOUR_HOSTNAME</pre>
             <span>AI Models</span>
           </div>
         </div>
+        </div>
+
+        <div id="ai-agents-tab-pane" style="display:none;">
+        <div class="table-card" style="margin-bottom:18px;">
+          <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>AGENT NAME <span class="count-pill" id="ai-agents-table-count">5</span></th>
+                <th>ROLE &amp; TOOLS</th>
+                <th>INPUT / OUTPUT</th>
+                <th>BACKBONE</th>
+                <th style="text-align:right;">ACTIONS</th>
+              </tr>
+            </thead>
+            <tbody id="ai-agents-tbody">
+              <tr><td colspan="5"><div class="empty-box"><p>Loading AI agents...</p></div></td></tr>
+            </tbody>
+          </table>
+          </div>
+          <div class="table-footer">
+            <span id="ai-agents-footer-count">5 of 5 agent(s)</span>
+            <span>Autonomous AI Agents</span>
+          </div>
+        </div>
+        </div>
 
         <div class="dom-card">
           <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
@@ -5796,7 +5949,7 @@ YOUR_HOSTNAME</pre>
           <div style="width:100%; height:10px; background:#e2e8f0; border-radius:999px; overflow:hidden; margin-bottom:8px;">
             <div id="ai-usage-bar" style="width:0%; height:100%; background:#0f172a; border-radius:999px; transition:width 0.3s ease;"></div>
           </div>
-          <div id="ai-usage-summary" style="font-size:12.5px; font-weight:600; color:var(--text-primary);">0 / 1,000,000 tokens used</div>
+          <div id="ai-usage-summary" style="font-size:12.5px; font-weight:600; color:var(--text-primary);">0 / 3,000,000 tokens used</div>
         </div>
       </div>
     </section>
@@ -5845,6 +5998,33 @@ YOUR_HOSTNAME</pre>
           <button type="button" class="btn btn-primary btn-sm" id="billing-save-pricing-btn">Save Pricing &amp; FX Settings</button>
         </div>
 
+        <div id="billing-admin-users-card" class="dom-card" style="display:none; margin-bottom:16px;">
+          <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+            <div>
+              <h3 style="margin:0; font-size:15px;">Registered Users Management</h3>
+              <p style="margin:3px 0 0; font-size:12px; color:var(--text-secondary);">Suspend or activate user accounts and reset passwords when users contact support.</p>
+            </div>
+            <span class="count-pill" id="admin-users-count-pill">0</span>
+          </div>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>USER</th>
+                  <th>EMAIL</th>
+                  <th>VERIFIED</th>
+                  <th>STATUS</th>
+                  <th>JOINED</th>
+                  <th style="text-align:right;">ACTIONS</th>
+                </tr>
+              </thead>
+              <tbody id="billing-users-tbody">
+                <tr><td colspan="6"><div class="empty-box"><p>Loading users...</p></div></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
         <div class="dom-card" style="margin-bottom:16px;">
           <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
             <div>
@@ -5856,6 +6036,17 @@ YOUR_HOSTNAME</pre>
             <strong>How Billing Works:</strong> When you subscribe to a plan here, you get a <strong>30-day active plan slot</strong> — your next deployment in <strong>App Hosting</strong>, <strong>Email Hosting</strong>, or <strong>Sandboxes</strong> uses it automatically with <strong>no extra charge</strong>. (Admin accounts bypass all charges.)
           </div>
           <div id="billing-plans-grid" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:12px;"></div>
+        </div>
+
+        <div class="dom-card" style="margin-bottom:16px;">
+          <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:8px;">
+            <div>
+              <h3 style="margin:0; font-size:15px;">Saved Payment Card (Auto-Renewal &amp; Auto-Top-Up)</h3>
+              <p style="margin:3px 0 0; font-size:12px; color:var(--text-secondary);">Automatically renew expired subscriptions and top up your 3,000,000 token AI quota without interruption (via Paystack).</p>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" id="billing-add-card-btn">+ Add / Update Card</button>
+          </div>
+          <div id="billing-saved-card-box" style="font-size:13px; color:var(--text-secondary);">Loading saved card...</div>
         </div>
 
         <div class="dom-card" style="margin-bottom:16px;">
@@ -5882,7 +6073,10 @@ YOUR_HOSTNAME</pre>
             </div>
             <div>
               <label style="font-size:11.5px; font-weight:600;">New Password (optional)</label>
-              <input type="password" class="input" id="acct-pass-inp" placeholder="Leave blank to keep current" style="margin-bottom:0;" />
+              <div style="position:relative;">
+                <input type="password" class="input" id="acct-pass-inp" placeholder="Leave blank to keep current" style="margin-bottom:0; padding-right:38px;" />
+                <button type="button" class="icon-btn pw-eye-btn" data-pw-target="acct-pass-inp" title="Show/hide password" style="position:absolute; right:4px; top:50%; transform:translateY(-50%); width:30px; height:30px; border:none; background:transparent; color:var(--text-secondary); cursor:pointer;"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
+              </div>
             </div>
           </div>
           <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
@@ -6012,7 +6206,10 @@ YOUR_HOSTNAME</pre>
         </div>
         <div style="margin-bottom:14px;">
           <label style="font-size:12px; font-weight:600; display:block; margin-bottom:4px;">Password</label>
-          <input type="password" class="input" id="pauth-password" placeholder="Enter password" style="margin-bottom:0;" />
+          <div style="position:relative;">
+            <input type="password" class="input" id="pauth-password" placeholder="Enter password" style="margin-bottom:0; padding-right:38px;" />
+            <button type="button" class="icon-btn pw-eye-btn" data-pw-target="pauth-password" title="Show/hide password" style="position:absolute; right:4px; top:50%; transform:translateY(-50%); width:30px; height:30px; border:none; background:transparent; color:var(--text-secondary); cursor:pointer;"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
+          </div>
           <div id="pauth-forgot-row" style="display:flex; justify-content:flex-end; margin-top:6px;">
             <button type="button" id="pauth-forgot-btn" style="background:none; border:none; color:var(--accent); font-size:12px; font-weight:600; cursor:pointer; padding:0;">Forgot password?</button>
           </div>
@@ -6049,11 +6246,17 @@ YOUR_HOSTNAME</pre>
           <p style="margin:0 0 12px; font-size:12.5px; color:var(--text-secondary);">Step 2: Verified <strong id="pauth-reset-verified-email"></strong>. Enter your new password below.</p>
           <div style="margin-bottom:10px;">
             <label style="font-size:12px; font-weight:600; display:block; margin-bottom:4px;">New Password</label>
-            <input type="password" class="input" id="pauth-reset-new-pass" placeholder="At least 6 characters" style="margin-bottom:0;" />
+            <div style="position:relative;">
+              <input type="password" class="input" id="pauth-reset-new-pass" placeholder="At least 6 characters" style="margin-bottom:0; padding-right:38px;" />
+              <button type="button" class="icon-btn pw-eye-btn" data-pw-target="pauth-reset-new-pass" title="Show/hide password" style="position:absolute; right:4px; top:50%; transform:translateY(-50%); width:30px; height:30px; border:none; background:transparent; color:var(--text-secondary); cursor:pointer;"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
+            </div>
           </div>
           <div style="margin-bottom:12px;">
             <label style="font-size:12px; font-weight:600; display:block; margin-bottom:4px;">Confirm New Password</label>
-            <input type="password" class="input" id="pauth-reset-confirm-pass" placeholder="Re-enter new password" style="margin-bottom:0;" />
+            <div style="position:relative;">
+              <input type="password" class="input" id="pauth-reset-confirm-pass" placeholder="Re-enter new password" style="margin-bottom:0; padding-right:38px;" />
+              <button type="button" class="icon-btn pw-eye-btn" data-pw-target="pauth-reset-confirm-pass" title="Show/hide password" style="position:absolute; right:4px; top:50%; transform:translateY(-50%); width:30px; height:30px; border:none; background:transparent; color:var(--text-secondary); cursor:pointer;"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
+            </div>
           </div>
           <button type="button" class="btn btn-primary" id="pauth-reset-save-btn" style="width:100%; margin-bottom:8px;">Save New Password</button>
         </div>
@@ -6576,7 +6779,7 @@ YOUR_HOSTNAME</pre>
           <input class="input" type="text" id="dom-custom-input" placeholder="e.g. app.customerdomain.com" style="margin-bottom:0;" />
           <div class="info-callout">
             <strong>DNS Record Required</strong>
-            Point an <code>A</code> record to <code>13.51.192.94</code> (or a <code>CNAME</code> to <code>iecloudbase.com</code>).
+            Point an <code>A</code> record to <code>46.38.243.208</code> (or a <code>CNAME</code> to <code>iecloudbase.com</code>).
           </div>
         </div>
 

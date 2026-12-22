@@ -89,7 +89,7 @@ const VIEW_TITLES = {
   apikeys: 'API Keys',
   billing: 'Billing & Account',
   snapshots: 'Snapshots',
-  aimodels: 'AI Models',
+  aimodels: 'AI Models & Agents',
 };
 
 // Details view refs
@@ -1922,8 +1922,8 @@ function promptPaystackPayment({ action, amountUsd, description }) {
     const ngnTotal = Math.ceil(Number(amountUsd || 0) * buf * ngnRate);
 
     if (descEl) descEl.textContent = description || action || 'ieCloudbase Service';
-    if (usdEl) usdEl.textContent = `USD Price: $${Number(amountUsd || 0).toFixed(2)} (${formatLocalMoney(amountUsd)} est.)`;
-    if (localEl) localEl.textContent = `Paystack Charge: ₦${ngnTotal.toLocaleString()} (NGN) · Live Rate: $1 = ₦${ngnRate.toLocaleString()} (+${bufPct}% FX buffer)`;
+    if (usdEl) usdEl.textContent = `Total: $${Number(amountUsd || 0).toFixed(2)} USD`;
+    if (localEl) localEl.textContent = `Paystack Checkout: ₦${ngnTotal.toLocaleString()} (NGN)`;
     if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
     payBtn.disabled = false;
     payBtn.textContent = 'Pay with Paystack';
@@ -2032,11 +2032,18 @@ async function loadBillingOverview() {
   const payBox = $('#billing-payments-list');
   const kpiWrap = $('#billing-admin-kpis');
   const pricingCard = $('#billing-admin-pricing-card');
+  const usersCard = $('#billing-admin-users-card');
   try {
     const data = await resellerFetch('/billing/overview');
+    if (data.pricing) {
+      platformBillingConfig.pricing = data.pricing;
+      renderPlanCardsGrid('#billing-plans-grid', false);
+      renderPlanCardsGrid('#landing-plans-grid', true);
+    }
     const isAdmin = data.role === 'admin';
     if (kpiWrap) kpiWrap.style.display = isAdmin ? 'grid' : 'none';
     if (pricingCard) pricingCard.style.display = isAdmin ? 'block' : 'none';
+    if (usersCard) usersCard.style.display = isAdmin ? 'block' : 'none';
     if (isAdmin) {
       if ($('#bill-kpi-mrr')) $('#bill-kpi-mrr').textContent = `$${Number(data.mrrUsd || 0).toFixed(2)}`;
       if ($('#bill-kpi-rev')) $('#bill-kpi-rev').textContent = `$${Number(data.totalRevenueUsd || 0).toFixed(2)}`;
@@ -2056,7 +2063,110 @@ async function loadBillingOverview() {
       if ($('#bp-sandbox')) $('#bp-sandbox').value = pr.sandbox ?? 5;
       if ($('#bp-email-dom')) $('#bp-email-dom').value = pr.emailDomain ?? 4;
       if ($('#bp-disk-gb')) $('#bp-disk-gb').value = pr.diskPerGb ?? 0.25;
-      if ($('#bp-ai-models')) $('#bp-ai-models').value = pr.aiModels ?? 9;
+      if ($('#bp-ai-models')) $('#bp-ai-models').value = pr.aiModels ?? 15;
+      const uTbody = $('#billing-users-tbody');
+      const usersList = data.users || [];
+      if ($('#admin-users-count-pill')) $('#admin-users-count-pill').textContent = String(usersList.length);
+      if (uTbody) {
+        uTbody.innerHTML = usersList.length
+          ? usersList.map((u) => {
+              const isAdm = u.role === 'admin';
+              const statusBadge = u.suspended
+                ? '<span class="badge badge-stopped">Suspended</span>'
+                : '<span class="badge badge-running">Active</span>';
+              const verBadge = u.emailVerified
+                ? '<span style="color:#047857; font-weight:600; font-size:12px;">Verified</span>'
+                : '<span style="color:#b45309; font-weight:600; font-size:12px;">Pending</span>';
+              const joined = u.createdAt ? new Date(u.createdAt).toLocaleDateString() : '—';
+              return `
+                <tr>
+                  <td><strong>${escapeHtml(u.name || 'User')}</strong> ${isAdm ? '<span class="badge badge-running" style="margin-left:4px;">Admin</span>' : ''}</td>
+                  <td><code style="font-size:12px;">${escapeHtml(u.email)}</code></td>
+                  <td>${verBadge}</td>
+                  <td>${statusBadge}</td>
+                  <td style="font-size:12px; color:var(--text-muted);">${joined}</td>
+                  <td style="text-align:right; white-space:nowrap;">
+                    ${isAdm ? '<span style="font-size:11.5px; color:var(--text-muted);">Protected</span>' : `
+                      <button type="button" class="btn ${u.suspended ? 'btn-primary' : 'btn-danger-ghost'} btn-sm admin-user-status-btn" data-uid="${escapeHtml(u.id)}" data-suspend="${u.suspended ? '0' : '1'}">${u.suspended ? 'Activate' : 'Suspend'}</button>
+                      <button type="button" class="btn btn-secondary btn-sm admin-user-pw-btn" data-uid="${escapeHtml(u.id)}" data-email="${escapeHtml(u.email)}" style="margin-left:6px;">Reset Password</button>
+                    `}
+                  </td>
+                </tr>`;
+            }).join('')
+          : '<tr><td colspan="6"><div class="empty-box"><p>No users registered yet.</p></div></td></tr>';
+        uTbody.querySelectorAll('.admin-user-status-btn').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const suspend = btn.dataset.suspend === '1';
+            btn.disabled = true;
+            try {
+              await resellerFetch('/admin/users/status', {
+                method: 'POST',
+                body: JSON.stringify({ userId: btn.dataset.uid, suspended: suspend }),
+              });
+              setStatus(suspend ? 'User account suspended' : 'User account activated', 'connected');
+              await loadBillingOverview();
+            } catch (err) {
+              setStatus(err.message, 'error');
+              btn.disabled = false;
+            }
+          });
+        });
+        uTbody.querySelectorAll('.admin-user-pw-btn').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const nextPw = window.prompt(`Enter a new password (min 6 chars) for ${btn.dataset.email}:`);
+            if (!nextPw) return;
+            if (nextPw.length < 6) return setStatus('Password must be at least 6 characters', 'error');
+            btn.disabled = true;
+            try {
+              await resellerFetch('/admin/users/reset-password', {
+                method: 'POST',
+                body: JSON.stringify({ userId: btn.dataset.uid, newPassword: nextPw }),
+              });
+              setStatus(`Password updated for ${btn.dataset.email}`, 'connected');
+            } catch (err) {
+              setStatus(err.message, 'error');
+            } finally {
+              btn.disabled = false;
+            }
+          });
+        });
+      }
+    }
+    const cardBox = $('#billing-saved-card-box');
+    if (cardBox) {
+      const sc = data.savedCard;
+      if (sc && sc.last4) {
+        cardBox.innerHTML = `
+          <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; padding:10px 12px; background:#f8fafc; border:1px solid var(--border); border-radius:8px;">
+            <div>
+              <strong>${escapeHtml(sc.brand || 'Card')} •••• ${escapeHtml(sc.last4)}</strong>
+              <span style="margin-left:8px; font-size:12px; color:var(--text-muted);">Expires ${escapeHtml(sc.expMonth)}/${escapeHtml(sc.expYear)}</span>
+            </div>
+            <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+              <label style="display:inline-flex; align-items:center; gap:6px; font-size:12.5px; cursor:pointer;">
+                <input type="checkbox" id="billing-autorenew-chk" ${sc.autoRenew !== false ? 'checked' : ''} />
+                <span>Auto-Renew &amp; Auto-Top-Up</span>
+              </label>
+              <button type="button" class="btn btn-danger-ghost btn-sm" id="billing-remove-card-btn" style="padding:3px 9px; font-size:11.5px;">Remove</button>
+            </div>
+          </div>`;
+        $('#billing-autorenew-chk')?.addEventListener('change', async (e) => {
+          try {
+            await resellerFetch('/billing/card/toggle', { method: 'POST', body: JSON.stringify({ autoRenew: e.target.checked }) });
+            setStatus(e.target.checked ? 'Auto-renewal enabled' : 'Auto-renewal paused', 'connected');
+          } catch (err) { setStatus(err.message, 'error'); }
+        });
+        $('#billing-remove-card-btn')?.addEventListener('click', async () => {
+          if (!window.confirm('Remove saved card? Automatic renewals will stop.')) return;
+          try {
+            await resellerFetch('/billing/card/toggle', { method: 'POST', body: JSON.stringify({ remove: true }) });
+            setStatus('Saved card removed', 'connected');
+            await loadBillingOverview();
+          } catch (err) { setStatus(err.message, 'error'); }
+        });
+      } else {
+        cardBox.innerHTML = `<div style="padding:10px 12px; background:#f8fafc; border:1px dashed #cbd5e1; border-radius:8px; font-size:12.5px;">No card saved yet. Click <strong>+ Add / Update Card</strong> or complete any Paystack checkout to save your card for automatic renewals &amp; AI top-ups.</div>`;
+      }
     }
     const subs = data.subscriptions || [];
     if (subsBox) {
@@ -2103,6 +2213,30 @@ async function loadBillingOverview() {
 }
 
 $('#billing-refresh-btn')?.addEventListener('click', loadBillingOverview);
+document.querySelectorAll('.pw-eye-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const inp = document.getElementById(btn.dataset.pwTarget);
+    if (!inp) return;
+    const isHidden = inp.type === 'password';
+    inp.type = isHidden ? 'text' : 'password';
+    btn.innerHTML = isHidden
+      ? '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>'
+      : '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
+  });
+});
+$('#billing-add-card-btn')?.addEventListener('click', async () => {
+  try {
+    await promptPaystackPayment({
+      action: 'save_card',
+      amountUsd: 1,
+      description: 'Link payment card for automatic renewals & AI top-ups',
+    });
+    setStatus('Payment card saved for automatic billing', 'connected');
+    await loadBillingOverview();
+  } catch (e) {
+    setStatus(e.message, 'error');
+  }
+});
 $('#acct-save-btn')?.addEventListener('click', async () => {
   const name = ($('#acct-name-inp')?.value || '').trim();
   const email = ($('#acct-email-inp')?.value || '').trim();
@@ -2163,7 +2297,7 @@ $('#billing-save-pricing-btn')?.addEventListener('click', async () => {
           sandbox: Number($('#bp-sandbox')?.value || 5),
           emailDomain: Number($('#bp-email-dom')?.value || 4),
           diskPerGb: Number($('#bp-disk-gb')?.value || 0.25),
-          aiModels: Number($('#bp-ai-models')?.value || 9),
+          aiModels: Number($('#bp-ai-models')?.value || 15),
         },
       }),
     });
@@ -2289,22 +2423,55 @@ function formatBytesHuman(bytes) {
   return `${b} B`;
 }
 
+function setAiCatalogTab(tab) {
+  const isAgents = tab === 'agents';
+  const mPane = $('#ai-models-tab-pane');
+  const aPane = $('#ai-agents-tab-pane');
+  const mBtn = $('#ai-tab-models-btn');
+  const aBtn = $('#ai-tab-agents-btn');
+  if (mPane) mPane.style.display = isAgents ? 'none' : 'block';
+  if (aPane) aPane.style.display = isAgents ? 'block' : 'none';
+  if (mBtn) {
+    mBtn.className = isAgents ? 'btn btn-sm btn-secondary' : 'btn btn-sm btn-primary';
+    mBtn.style.background = isAgents ? 'transparent' : '';
+    mBtn.style.border = isAgents ? 'none' : '';
+  }
+  if (aBtn) {
+    aBtn.className = isAgents ? 'btn btn-sm btn-primary' : 'btn btn-sm btn-secondary';
+    aBtn.style.background = isAgents ? '' : 'transparent';
+    aBtn.style.border = isAgents ? '' : 'none';
+  }
+}
+
+$('#ai-tab-models-btn')?.addEventListener('click', () => setAiCatalogTab('models'));
+$('#ai-tab-agents-btn')?.addEventListener('click', () => setAiCatalogTab('agents'));
+
 async function loadAiModelsView() {
   const tbody = $('#ai-models-tbody');
+  const atbody = $('#ai-agents-tbody');
   const sel = $('#ai-test-model-select');
   try {
-    const data = await resellerFetch('/ai/models');
+    const [data, agData] = await Promise.all([
+      resellerFetch('/ai/models'),
+      resellerFetch('/ai/agents').catch(() => ({ agents: [] })),
+    ]);
     const models = data.models || [];
+    const agents = agData.agents || [];
     window.__cachedAiModels = models;
+    window.__cachedAiAgentIds = new Set(agents.map((a) => String(a.id || '').toLowerCase()));
     if ($('#ai-public-api-url') && data.gatewayUrl) $('#ai-public-api-url').textContent = data.gatewayUrl;
     if ($('#ai-table-count')) $('#ai-table-count').textContent = String(models.length);
-    if ($('#nav-ai-count')) $('#nav-ai-count').textContent = String(models.length);
+    if ($('#ai-tab-models-pill')) $('#ai-tab-models-pill').textContent = String(models.length);
+    if ($('#ai-tab-agents-pill')) $('#ai-tab-agents-pill').textContent = String(agents.length);
+    if ($('#ai-agents-table-count')) $('#ai-agents-table-count').textContent = String(agents.length);
+    if ($('#ai-agents-footer-count')) $('#ai-agents-footer-count').textContent = `${agents.length} of ${agents.length} agent(s)`;
+    if ($('#nav-ai-count')) $('#nav-ai-count').textContent = String(models.length + agents.length);
     if ($('#ai-footer-count')) $('#ai-footer-count').textContent = `${models.length} of ${models.length} model(s)`;
     if ($('#ai-gw-badge')) { $('#ai-gw-badge').textContent = 'Connected'; $('#ai-gw-badge').className = 'badge badge-running'; }
 
     const usage = data.aiUsage || {};
     const used = Number(usage.tokensUsed || 0);
-    const limit = Number(usage.tokenLimit || 1000000);
+    const limit = Number(usage.tokenLimit || 3000000);
     const pct = Math.min(100, Math.round((used / Math.max(1, limit)) * 100));
     if ($('#ai-usage-bar')) $('#ai-usage-bar').style.width = `${pct}%`;
     if ($('#ai-usage-summary')) {
@@ -2315,17 +2482,51 @@ async function loadAiModelsView() {
     if ($('#ai-usage-meta')) {
       $('#ai-usage-meta').textContent = usage.isAdmin
         ? 'Admin workspace · Unmetered API & Playground token access'
-        : (usage.hasActivePass ? 'AI Models Pass active · 1,000,000 tokens/month included' : 'Activate AI Models Pass or run prompts in Playground to track usage');
+        : (usage.hasActivePass ? 'AI Models & Agents Pass active · 3,000,000 tokens/month included' : 'Activate AI Models & Agents Pass or run prompts in Playground to track usage');
     }
 
-    if (sel && models.length > 0) {
+    if (sel && (models.length > 0 || agents.length > 0)) {
       const prev = sel.value;
-      sel.innerHTML = models.map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.id)}</option>`).join('');
-      if (prev && models.some((m) => m.id === prev)) sel.value = prev;
+      const modelOpts = models.map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.id)}</option>`).join('');
+      const agentOpts = agents.map((a) => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.name)} (${escapeHtml(a.id)})</option>`).join('');
+      sel.innerHTML = `<optgroup label="AI Models">${modelOpts}</optgroup>${agentOpts ? `<optgroup label="AI Agents">${agentOpts}</optgroup>` : ''}`;
+      if (prev && (models.some((m) => m.id === prev) || agents.some((a) => a.id === prev))) sel.value = prev;
+    }
+    if (atbody) {
+      atbody.innerHTML = agents.map((a) => `
+        <tr>
+          <td><code style="font-weight:700; font-size:13px;">${escapeHtml(a.id)}</code><div style="font-size:11.5px; color:var(--text-muted); margin-top:2px;">${escapeHtml(a.name)}</div></td>
+          <td style="font-size:12.5px; color:var(--text-secondary);">${escapeHtml(a.role)}</td>
+          <td style="font-size:11.5px; line-height:1.45; min-width:210px; white-space:normal;">
+            <div><span style="color:var(--text-muted); font-weight:600;">In:</span> <span style="color:#0f172a;">${escapeHtml(a.ioIn)}</span></div>
+            <div><span style="color:var(--text-muted); font-weight:600;">Out:</span> <span style="color:#047857; font-weight:600;">${escapeHtml(a.ioOut)}</span></div>
+          </td>
+          <td style="font-size:12px; color:var(--text-muted);">${escapeHtml(a.backbone)}</td>
+          <td style="text-align:right; white-space:nowrap;">
+            <button type="button" class="btn btn-secondary btn-sm ai-copy-model-btn" data-model="${escapeHtml(a.id)}">Copy ID</button>
+            <button type="button" class="btn btn-primary btn-sm ai-use-agent-btn" data-agent="${escapeHtml(a.id)}" style="margin-left:6px;">Run Agent</button>
+          </td>
+        </tr>
+      `).join('');
+      atbody.querySelectorAll('.ai-copy-model-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          try { await navigator.clipboard.writeText(btn.dataset.model); } catch {}
+          setStatus(`Copied agent ID: ${btn.dataset.model}`, 'connected');
+        });
+      });
+      atbody.querySelectorAll('.ai-use-agent-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          switchView('playground');
+          setPlaygroundMode('ai');
+          if (sel) sel.value = btn.dataset.agent;
+          updateAiGenOptionsVisibility();
+          $('#ai-test-prompt-inp')?.focus();
+        });
+      });
     }
     if (tbody) {
       if (!models.length) {
-        tbody.innerHTML = `<tr><td colspan="5"><div class="empty-box"><p>No AI models in your workspace yet. Pull an AI model above to add it.</p></div></td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="6"><div class="empty-box"><p>No AI models in your workspace yet. Pull an AI model above to add it.</p></div></td></tr>`;
         return;
       }
       tbody.innerHTML = models.map((m) => `
@@ -2333,6 +2534,10 @@ async function loadAiModelsView() {
           <td><code style="font-weight:700; font-size:13px;">${escapeHtml(m.id)}</code></td>
           <td class="admin-only-ui"><span class="badge badge-running">${escapeHtml(m.engine)}</span></td>
           <td style="font-size:12.5px; color:var(--text-secondary);">${escapeHtml(m.capabilities)}</td>
+          <td style="font-size:11.5px; line-height:1.45; min-width:210px; white-space:normal;">
+            <div><span style="color:var(--text-muted); font-weight:600;">In:</span> <span style="color:#0f172a;">${escapeHtml(m.ioIn || 'Text')}</span></div>
+            <div><span style="color:var(--text-muted); font-weight:600;">Out:</span> <span style="color:#047857; font-weight:600;">${escapeHtml(m.ioOut || 'Text')}</span></div>
+          </td>
           <td style="font-size:12.5px; color:var(--text-muted);">${formatBytesHuman(m.sizeBytes)}</td>
           <td style="text-align:right; white-space:nowrap;">
             <button type="button" class="btn btn-secondary btn-sm ai-copy-model-btn" data-model="${escapeHtml(m.id)}">Copy ID</button>
@@ -2352,13 +2557,15 @@ async function loadAiModelsView() {
           switchView('playground');
           setPlaygroundMode('ai');
           if (sel) sel.value = btn.dataset.model;
+          updateAiGenOptionsVisibility();
           $('#ai-test-prompt-inp')?.focus();
         });
       });
     }
+    updateAiGenOptionsVisibility();
   } catch (e) {
     if ($('#ai-gw-badge')) { $('#ai-gw-badge').textContent = 'Offline'; $('#ai-gw-badge').className = 'badge badge-stopped'; }
-    if (tbody) tbody.innerHTML = `<tr><td colspan="5"><div class="empty-box"><p>${escapeHtml(e.message)}</p></div></td></tr>`;
+    if (tbody) tbody.innerHTML = `<tr><td colspan="6"><div class="empty-box"><p>${escapeHtml(e.message)}</p></div></td></tr>`;
   }
 }
 
@@ -2390,26 +2597,357 @@ $('#ai-pull-btn')?.addEventListener('click', async () => {
   }
 });
 
+let aiAttachedParts = [];
+let aiAttachedLabel = '';
+
+function updateAiGenOptionsVisibility() {
+  const model = ($('#ai-test-model-select')?.value || '').toLowerCase();
+  const wrap = $('#ai-gen-options');
+  const aspect = $('#ai-aspect-select');
+  const dur = $('#ai-duration-select');
+  const voiceSel = $('#ai-voice-select');
+  const isImage = model.includes('sdxl-') || model.includes('flux-');
+  const isVideo = model.includes('ltx-video') || model.includes('wan2.1') || model.includes('cogvideox') || model.includes('animatediff');
+  const isAudio = model.includes('bark-small') || model.includes('edge-tts') || model.includes('neural-tts');
+  if (wrap) wrap.style.display = (isImage || isVideo || isAudio) ? 'flex' : 'none';
+  if (aspect) aspect.style.display = (isImage || isVideo) ? 'inline-block' : 'none';
+  if (dur) dur.style.display = 'none';
+  if (voiceSel) {
+    voiceSel.style.display = isAudio ? 'inline-block' : 'none';
+    if (model.includes('male')) voiceSel.value = 'en-US-GuyNeural';
+    else if (model.includes('edge-tts:ng') || model.includes('african')) voiceSel.value = 'en-NG-AbeoNeural';
+    else if (model.includes('edge-tts:uk') || model.includes('multilingual')) voiceSel.value = 'en-GB-SoniaNeural';
+  }
+}
+
+function dataUrlToBlobUrl(dataUrl) {
+  try {
+    const [hdr, b64] = String(dataUrl).split(',');
+    const mime = (hdr.match(/data:([^;]+)/) || [])[1] || 'application/octet-stream';
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return URL.createObjectURL(new Blob([bytes], { type: mime }));
+  } catch {
+    return dataUrl;
+  }
+}
+
+$('#ai-test-model-select')?.addEventListener('change', updateAiGenOptionsVisibility);
+
+function renderAiAttachmentChip() {
+  const box = $('#ai-media-preview');
+  if (!box) return;
+  if (!aiAttachedParts.length) {
+    box.style.display = 'none';
+    box.innerHTML = '';
+    return;
+  }
+  box.style.display = 'flex';
+  box.innerHTML = `
+    <span>📎 <strong>${escapeHtml(aiAttachedLabel)}</strong> (${aiAttachedParts.length} part${aiAttachedParts.length > 1 ? 's' : ''} ready)</span>
+    <button type="button" class="btn btn-secondary btn-sm" id="ai-clear-media-btn" style="margin-left:auto; padding:2px 8px;">Remove</button>
+  `;
+  $('#ai-clear-media-btn')?.addEventListener('click', () => {
+    aiAttachedParts = [];
+    aiAttachedLabel = '';
+    if ($('#ai-media-input')) $('#ai-media-input').value = '';
+    renderAiAttachmentChip();
+  });
+}
+
+async function extractVideoFrames(file, maxFrames = 4) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const video = document.createElement('video');
+    video.muted = true;
+    video.playsInline = true;
+    video.src = url;
+    video.onloadedmetadata = async () => {
+      try {
+        const dur = Math.max(1, video.duration || 1);
+        const canvas = document.createElement('canvas');
+        const scale = Math.min(1, 640 / Math.max(1, video.videoWidth || 640));
+        canvas.width = Math.round((video.videoWidth || 640) * scale);
+        canvas.height = Math.round((video.videoHeight || 360) * scale);
+        const ctx = canvas.getContext('2d');
+        const frames = [];
+        for (let i = 0; i < maxFrames; i++) {
+          const t = Math.min(dur - 0.1, (dur * (i + 0.5)) / maxFrames);
+          video.currentTime = Math.max(0, t);
+          await new Promise((resSeek) => { video.onseeked = resSeek; });
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          frames.push({ type: 'image_url', image_url: { url: canvas.toDataURL('image/jpeg', 0.75) } });
+        }
+        URL.revokeObjectURL(url);
+        resolve(frames);
+      } catch (err) {
+        URL.revokeObjectURL(url);
+        reject(err);
+      }
+    };
+    video.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Could not decode video file')); };
+  });
+}
+
+$('#ai-attach-media-btn')?.addEventListener('click', () => $('#ai-media-input')?.click());
+$('#ai-media-input')?.addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  try {
+    aiAttachedLabel = file.name;
+    if (file.type.startsWith('image/')) {
+      const dataUrl = await new Promise((res, rej) => {
+        const r = new FileReader();
+        r.onload = () => res(r.result);
+        r.onerror = rej;
+        r.readAsDataURL(file);
+      });
+      aiAttachedParts = [{ type: 'image_url', image_url: { url: dataUrl } }];
+    } else if (file.type.startsWith('video/')) {
+      setStatus('Extracting video frames for multimodal analysis...', 'connected');
+      aiAttachedParts = await extractVideoFrames(file, 4);
+    } else if (file.type.startsWith('audio/')) {
+      const b64 = await new Promise((res, rej) => {
+        const r = new FileReader();
+        r.onload = () => res(String(r.result || '').split(',')[1] || '');
+        r.onerror = rej;
+        r.readAsDataURL(file);
+      });
+      const fmt = (file.name.split('.').pop() || 'mp3').toLowerCase();
+      aiAttachedParts = [{ type: 'input_audio', input_audio: { data: b64, format: fmt } }];
+    } else {
+      throw new Error('Please choose an image, video, or audio file');
+    }
+    renderAiAttachmentChip();
+    setStatus(`Attached ${file.name}`, 'connected');
+  } catch (err) {
+    aiAttachedParts = [];
+    aiAttachedLabel = '';
+    renderAiAttachmentChip();
+    setStatus(err.message, 'error');
+  }
+});
+
 $('#ai-test-send-btn')?.addEventListener('click', async () => {
   const model = $('#ai-test-model-select')?.value || 'gemma4:e4b';
   const prompt = ($('#ai-test-prompt-inp')?.value || '').trim();
-  if (!prompt) return setStatus('Enter a prompt to test', 'error');
+  if (!prompt && !aiAttachedParts.length) return setStatus('Enter a prompt or attach media to test', 'error');
   const btn = $('#ai-test-send-btn');
   const out = $('#ai-test-output');
+  const thinkDetails = $('#ai-thinking-details');
+  const thinkSummary = $('#ai-thinking-summary');
+  const thinkOut = $('#ai-thinking-output');
+  const mediaOut = $('#ai-media-output');
   btn.disabled = true;
   btn.textContent = 'Running...';
-  if (out) { out.style.display = 'block'; out.textContent = `Running ${model}...`; }
+  if (mediaOut) { mediaOut.style.display = 'none'; mediaOut.innerHTML = ''; }
+  if (thinkDetails) { thinkDetails.style.display = 'none'; thinkDetails.open = false; }
+  if (thinkOut) thinkOut.textContent = '';
+
+  const low = model.toLowerCase();
+  const isAgentRun = (window.__cachedAiAgentIds && window.__cachedAiAgentIds.has(low)) || low.endsWith(':agent');
+  const isMediaGen = low.includes('sdxl-') || low.includes('flux-') || low.includes('bark-small') || low.includes('edge-tts') || low.includes('neural-tts') || low.includes('ltx-video') || low.includes('wan2.1') || low.includes('cogvideox') || low.includes('animatediff');
+
+  let chatTimer = null;
   try {
-    const res = await resellerFetch('/ai/chat', {
+    if (isAgentRun) {
+      let agElapsed = 0;
+      if (out) { out.style.display = 'block'; out.textContent = `Running ${model} on Modal GPU... 0s`; }
+      const agTimer = setInterval(() => {
+        agElapsed += 1;
+        if (out) out.textContent = `Running ${model} on Modal GPU... ${agElapsed}s`;
+      }, 1000);
+      try {
+        const res = await resellerFetch('/ai/agent/run', {
+          method: 'POST',
+          body: JSON.stringify({ agentId: model, prompt }),
+        });
+        if (res.stepsText && thinkDetails && thinkOut) {
+          thinkDetails.style.display = 'block';
+          thinkDetails.open = false;
+          if (thinkSummary) thinkSummary.textContent = `Agent Execution Trace (${agElapsed}s · click to expand)`;
+          thinkOut.textContent = res.stepsText;
+        }
+        if (out) out.textContent = res.finalOutput || '(Empty agent output)';
+        if (res.media?.dataUrl && mediaOut) {
+          const mediaUrl = dataUrlToBlobUrl(res.media.dataUrl);
+          mediaOut.style.display = 'block';
+          mediaOut.innerHTML = `
+            <div style="margin-bottom:8px; font-size:12px; color:var(--text-muted);">Agent Generated Concept Image</div>
+            <img src="${mediaUrl}" alt="Agent generated visual" style="max-width:100%; max-height:440px; object-fit:contain; border-radius:8px; display:block; margin-bottom:10px;" />
+            <a href="${mediaUrl}" download="iecloudbase-agent-concept.jpg" class="btn btn-primary btn-sm">Download Image</a>
+          `;
+        }
+        loadAiModelsView();
+        return;
+      } finally {
+        clearInterval(agTimer);
+      }
+    }
+    if (isMediaGen) {
+      let elapsedSec = 0;
+      if (out) { out.style.display = 'block'; out.textContent = `Generating with ${model} on GPU... 0s`; }
+      const mediaTimer = setInterval(() => {
+        elapsedSec += 1;
+        if (out) out.textContent = `Generating with ${model} on GPU... ${elapsedSec}s`;
+      }, 1000);
+      try {
+        const aspectRatio = $('#ai-aspect-select')?.value || '16:9';
+        const durationSec = Number($('#ai-duration-select')?.value || 30);
+        const voice = $('#ai-voice-select')?.value || '';
+        const res = await resellerFetch('/ai/media', {
+          method: 'POST',
+          body: JSON.stringify({ model, prompt, aspectRatio, durationSec, voice }),
+        });
+        if (out) out.style.display = 'none';
+        if (mediaOut) {
+          mediaOut.style.display = 'block';
+          const mediaUrl = res.dataUrl ? dataUrlToBlobUrl(res.dataUrl) : '';
+          if (res.type === 'image' && mediaUrl) {
+            mediaOut.innerHTML = `
+              <div style="margin-bottom:8px; font-size:12px; color:var(--text-muted);">Generated Image (${escapeHtml(res.width)}×${escapeHtml(res.height)}, ${escapeHtml(aspectRatio)})</div>
+              <img src="${mediaUrl}" alt="Generated image" style="max-width:100%; max-height:440px; object-fit:contain; border-radius:8px; display:block; margin-bottom:10px;" />
+              <a href="${mediaUrl}" download="iecloudbase-image.jpg" class="btn btn-primary btn-sm">Download Image</a>
+            `;
+          } else if (res.type === 'audio' && mediaUrl) {
+            mediaOut.innerHTML = `
+              <div style="margin-bottom:8px; font-size:12px; color:var(--text-muted);">Generated Audio (${escapeHtml(res.voice || voice || 'Neural TTS')})</div>
+              <audio id="ai-gen-audio-el" controls preload="auto" src="${mediaUrl}" style="width:100%; margin-bottom:10px;"></audio>
+              <a href="${mediaUrl}" download="iecloudbase-audio.mp3" class="btn btn-primary btn-sm">Download Audio</a>
+            `;
+            const aEl = $('#ai-gen-audio-el');
+            if (aEl) { aEl.muted = false; aEl.volume = 1.0; }
+          } else if (res.type === 'video' && mediaUrl) {
+            mediaOut.innerHTML = `
+              <div style="margin-bottom:8px; font-size:12px; color:var(--text-muted);">Generated AI Video (${escapeHtml(res.width || 704)}×${escapeHtml(res.height || 480)}, ${escapeHtml(aspectRatio)} · ${elapsedSec}s)</div>
+              <video id="ai-gen-video-el" controls playsinline preload="auto" src="${mediaUrl}" style="max-width:100%; max-height:440px; border-radius:8px; display:block; margin-bottom:10px; background:#000;"></video>
+              <a href="${mediaUrl}" download="iecloudbase-video.mp4" class="btn btn-primary btn-sm">Download MP4 Video</a>
+            `;
+            const vEl = $('#ai-gen-video-el');
+            if (vEl) { vEl.muted = false; vEl.volume = 1.0; }
+          } else {
+            mediaOut.textContent = JSON.stringify(res, null, 2);
+          }
+        }
+        loadAiModelsView();
+        return;
+      } finally {
+        clearInterval(mediaTimer);
+      }
+    }
+
+    let chatElapsed = 0;
+    if (out) { out.style.display = 'block'; out.textContent = `Connecting to ${model} on GPU... 0s`; }
+    chatTimer = setInterval(() => {
+      chatElapsed += 1;
+      if (out) out.textContent = `Connecting to ${model} on GPU... ${chatElapsed}s`;
+    }, 1000);
+    const content = aiAttachedParts.length
+      ? [{ type: 'text', text: prompt || 'Analyze this media in detail.' }, ...aiAttachedParts]
+      : prompt;
+    const resp = await fetch(`${RESELLER_API}/ai/chat`, {
       method: 'POST',
-      body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }] }),
+      headers: { 'Content-Type': 'application/json', ...(platformAuthToken ? { 'X-Auth-Token': platformAuthToken } : {}) },
+      body: JSON.stringify({ model, stream: true, messages: [{ role: 'user', content }] }),
     });
-    const text = res?.choices?.[0]?.message?.content || JSON.stringify(res, null, 2);
-    if (out) out.textContent = text;
+    if (!resp.ok) {
+      clearInterval(chatTimer);
+      const errData = await resp.json().catch(() => ({}));
+      if (resp.status === 402 && errData.paymentRequired && typeof openPaystackCheckoutModal === 'function') {
+        openPaystackCheckoutModal(errData, () => $('#ai-test-send-btn')?.click());
+        return;
+      }
+      throw new Error(errData.error || `HTTP ${resp.status}`);
+    }
+    const ctype = resp.headers.get('content-type') || '';
+    if (ctype.includes('text/event-stream') && resp.body) {
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+      let fullAnswer = '';
+      let fullThinking = '';
+      let inThinkTag = false;
+      let collapsedOnAnswer = false;
+      let doneStreaming = false;
+      while (!doneStreaming) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split('\n');
+        buf = lines.pop() || '';
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith('data:')) continue;
+          const payload = trimmed.slice(5).trim();
+          if (payload === '[DONE]') { doneStreaming = true; break; }
+          try {
+            const parsed = JSON.parse(payload);
+            const dObj = parsed?.choices?.[0]?.delta || {};
+            const rDelta = dObj.reasoning || dObj.reasoning_content || '';
+            let cDelta = dObj.content || '';
+            if (rDelta) {
+              clearInterval(chatTimer);
+              fullThinking += rDelta;
+              if (thinkDetails) thinkDetails.style.display = 'block';
+              if (thinkSummary) thinkSummary.textContent = 'Thinking... (click to collapse/expand)';
+              if (thinkOut) { thinkOut.textContent = fullThinking; thinkOut.scrollTop = thinkOut.scrollHeight; }
+            }
+            if (cDelta) {
+              if (cDelta.includes('<think>')) { inThinkTag = true; cDelta = cDelta.replace('<think>', ''); }
+              if (cDelta.includes('</think>')) {
+                const [tPart, aPart] = cDelta.split('</think>');
+                fullThinking += tPart;
+                if (thinkDetails) thinkDetails.style.display = 'block';
+                if (thinkOut) thinkOut.textContent = fullThinking;
+                inThinkTag = false;
+                cDelta = aPart || '';
+              }
+              if (inThinkTag) {
+                clearInterval(chatTimer);
+                fullThinking += cDelta;
+                if (thinkDetails) thinkDetails.style.display = 'block';
+                if (thinkSummary) thinkSummary.textContent = 'Thinking... (click to collapse/expand)';
+                if (thinkOut) { thinkOut.textContent = fullThinking; thinkOut.scrollTop = thinkOut.scrollHeight; }
+              } else if (cDelta) {
+                clearInterval(chatTimer);
+                if (!collapsedOnAnswer && fullThinking) {
+                  collapsedOnAnswer = true;
+                  if (thinkDetails) thinkDetails.open = false;
+                  if (thinkSummary) thinkSummary.textContent = 'Thought process (click to expand)';
+                }
+                fullAnswer += cDelta;
+                if (out) { out.textContent = fullAnswer; out.scrollTop = out.scrollHeight; }
+              }
+            }
+          } catch {}
+        }
+      }
+      clearInterval(chatTimer);
+      if (thinkSummary && fullThinking) thinkSummary.textContent = 'Thought process (click to expand)';
+      if (!fullAnswer && fullThinking && out) {
+        out.textContent = '(No final answer returned — expand Thought process above)';
+      } else if (!fullAnswer && out) {
+        out.textContent = '(Empty response)';
+      }
+    } else {
+      clearInterval(chatTimer);
+      const data = await resp.json();
+      const msg = data?.choices?.[0]?.message || {};
+      const rTxt = msg.reasoning || msg.reasoning_content || '';
+      if (rTxt && thinkDetails && thinkOut) {
+        thinkDetails.style.display = 'block';
+        thinkDetails.open = false;
+        if (thinkSummary) thinkSummary.textContent = 'Thought process (click to expand)';
+        thinkOut.textContent = rTxt;
+      }
+      if (out) out.textContent = msg.content || JSON.stringify(data, null, 2);
+    }
     loadAiModelsView();
   } catch (e) {
-    if (out) out.textContent = `Error: ${e.message}`;
+    if (out) { out.style.display = 'block'; out.textContent = `Error: ${e.message}`; }
   } finally {
+    if (chatTimer) clearInterval(chatTimer);
     btn.disabled = false;
     btn.textContent = 'Run Prompt';
   }
@@ -2502,10 +3040,10 @@ function getPlatformPlansList() {
       bullets: ['1 isolated cloud sandbox environment', 'Interactive shell, file browser & previews', 'Custom Domain & Route port binding'],
     },
     {
-      id: 'ai_models', title: 'AI Models Pass', badge: 'AI Models', price: pr.aiModels ?? 9,
-      specs: 'Gemma 4 · DeepSeek · Qwen · Llama',
-      where: 'Unlocks in: AI Models & Unified API Keys',
-      bullets: ['Unified AI API endpoint for your apps & agents', 'Includes 1,000,000 tokens/month usage quota', 'Multimodal (Text, Image, Audio, Video & Code)'],
+      id: 'ai_models', title: 'AI Models & Agents Pass', badge: 'AI Models', price: pr.aiModels ?? 15,
+      specs: '24 Models · 5 AI Agents · GPU',
+      where: 'Unlocks in: AI Models & Agents + Unified API Keys',
+      bullets: ['Unified AI API endpoint for your apps & agents', 'Includes 3,000,000 tokens/month usage quota', 'Multimodal (Text, Image, Audio, Video & Code)'],
     },
   ];
 }
@@ -3523,14 +4061,14 @@ dnsPointEc2Btn.addEventListener('click', async () => {
   try {
     await resellerFetch(`/reseller/domains/${encodeURIComponent(activeDnsDomain)}/records`, {
       method: 'POST',
-      body: JSON.stringify({ type: 'A', host: '', answer: '13.51.192.94', ttl: 300 }),
+      body: JSON.stringify({ type: 'A', host: '', answer: '46.38.243.208', ttl: 300 }),
     });
     await resellerFetch(`/reseller/domains/${encodeURIComponent(activeDnsDomain)}/records`, {
       method: 'POST',
-      body: JSON.stringify({ type: 'A', host: '*', answer: '13.51.192.94', ttl: 300 }),
+      body: JSON.stringify({ type: 'A', host: '*', answer: '46.38.243.208', ttl: 300 }),
     });
     await refreshDnsRecords();
-    setStatus(`Pointed @ and * on ${activeDnsDomain} to 13.51.192.94`, 'connected');
+    setStatus(`Pointed @ and * on ${activeDnsDomain} to 46.38.243.208`, 'connected');
   } catch (e) {
     setStatus(`Point to EC2 failed: ${e.message}`, 'error');
   }
@@ -3768,7 +4306,7 @@ const emailAutodnsGroup = $('#email-autodns-group');
 const emailAutodnsCheckbox = $('#email-autodns-checkbox');
 
 let emailDrawerMode = 'free';
-let mailOutboundState = { mode: 'direct', routeTarget: 'mx', ip: '13.51.192.94', ptrHost: 'mail.iecloudbase.com', ptrValid: true };
+let mailOutboundState = { mode: 'direct', routeTarget: 'mx', ip: '46.38.243.208', ptrHost: 'mail.iecloudbase.com', ptrValid: true };
 let mailDomains = [];
 let selectedMailDomain = null; // null = All Domains, or domain name string e.g. 'iecloudbase.com'
 let mailDnsVerificationCache = {}; // domain -> verification checks
@@ -3834,7 +4372,7 @@ async function loadMailboxesFromServer() {
 }
 
 function renderMailOutboundBanner() {
-  if (mailEngineIp) mailEngineIp.textContent = mailOutboundState.ip || mailOutboundState.elasticIp || '13.51.192.94';
+  if (mailEngineIp) mailEngineIp.textContent = mailOutboundState.ip || mailOutboundState.elasticIp || '46.38.243.208';
   if (mailEnginePtr) mailEnginePtr.textContent = mailOutboundState.ptrHost || mailOutboundState.reverseDns || 'mail.iecloudbase.com';
   mailOutboundModeBtns.forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.mailmode === mailOutboundState.mode);
@@ -3961,7 +4499,7 @@ function getActiveInspectorDomainObj() {
     domain: targetName,
     dnsRecords: [
       { label: 'MX (Inbound Mail)', type: 'MX', host: '@', value: 'mail.iecloudbase.com', priority: 10 },
-      { label: 'SPF (Sender Policy)', type: 'TXT', host: '@', value: 'v=spf1 mx a ip4:13.51.192.94 ~all' },
+      { label: 'SPF (Sender Policy)', type: 'TXT', host: '@', value: 'v=spf1 mx a ip4:46.38.243.208 ~all' },
       { label: 'DKIM (v1-rsa-20261119)', type: 'TXT', host: 'v1-rsa-20261119._domainkey', value: 'v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA...' },
       { label: 'DMARC (Authentication Policy)', type: 'TXT', host: '_dmarc', value: `v=DMARC1; p=quarantine; rua=mailto:admin@${targetName}` },
     ],
@@ -3983,7 +4521,7 @@ function renderMailDnsInspector() {
         `<span class="badge ${ok ? 'badge-running' : 'badge-ephemeral'}">${ok ? '✓ Verified Live:' : 'Pending:'} ${name}</span>`;
       mailDnsBadgesRow.innerHTML = [
         pill('MX (mail.iecloudbase.com)', !!(checks.mx?.valid ?? checks.mx)),
-        pill('SPF (13.51.192.94)', !!(checks.spf?.valid ?? checks.spf)),
+        pill('SPF (46.38.243.208)', !!(checks.spf?.valid ?? checks.spf)),
         pill('DKIM (RSA-2048)', !!(checks.dkim?.valid ?? checks.dkim)),
         pill('DMARC (_dmarc)', !!(checks.dmarc?.valid ?? checks.dmarc)),
       ].join('');
@@ -3994,7 +4532,7 @@ function renderMailDnsInspector() {
     ? domObj.dnsRecords
     : [
         { label: 'MX (Inbound Mail)', type: 'MX', host: '@', value: 'mail.iecloudbase.com', priority: 10 },
-        { label: 'SPF (Sender Policy)', type: 'TXT', host: '@', value: 'v=spf1 mx a ip4:13.51.192.94 ~all' },
+        { label: 'SPF (Sender Policy)', type: 'TXT', host: '@', value: 'v=spf1 mx a ip4:46.38.243.208 ~all' },
         { label: 'DMARC (Authentication Policy)', type: 'TXT', host: '_dmarc', value: `v=DMARC1; p=quarantine; rua=mailto:admin@${domName}` },
       ];
   mailDnsTbody.innerHTML = '';
@@ -4574,7 +5112,7 @@ emailDrawerSubmitBtn.addEventListener('click', async () => {
           });
           await resellerFetch(`/reseller/domains/${encodeURIComponent(domain)}/records`, {
             method: 'POST',
-            body: JSON.stringify({ type: 'TXT', host: '', answer: 'v=spf1 mx a ip4:13.51.192.94 ~all', ttl: 3600 }),
+            body: JSON.stringify({ type: 'TXT', host: '', answer: 'v=spf1 mx a ip4:46.38.243.208 ~all', ttl: 3600 }),
           });
         } catch {}
       }
@@ -4624,7 +5162,7 @@ emailDrawerSubmitBtn.addEventListener('click', async () => {
         });
         await resellerFetch(`/reseller/domains/${encodeURIComponent(domain)}/records`, {
           method: 'POST',
-          body: JSON.stringify({ type: 'TXT', host: '', answer: 'v=spf1 mx a ip4:13.51.192.94 ~all', ttl: 3600 }),
+          body: JSON.stringify({ type: 'TXT', host: '', answer: 'v=spf1 mx a ip4:46.38.243.208 ~all', ttl: 3600 }),
         });
       } catch {}
     }
@@ -4827,6 +5365,7 @@ async function wmSignIn(email, password) {
   signupBtn?.addEventListener('click', async () => {
     const displayName = ($('#wm-signup-name')?.value || '').trim();
     const username = ($('#wm-signup-user')?.value || '').trim().toLowerCase();
+    const recoveryEmail = ($('#wm-signup-recovery')?.value || '').trim().toLowerCase();
     const password = $('#wm-signup-pass')?.value || '';
     const password2 = $('#wm-signup-pass2')?.value || '';
     wmLoginErr.style.display = 'none';
@@ -4852,7 +5391,7 @@ async function wmSignIn(email, password) {
     try {
       const data = await resellerFetch('/webmail/signup', {
         method: 'POST',
-        body: JSON.stringify({ username, displayName, password }),
+        body: JSON.stringify({ username, displayName, recoveryEmail, password }),
       });
       if ($('#wm-email-input')) $('#wm-email-input').value = data.address;
       if ($('#wm-pass-input')) $('#wm-pass-input').value = password;
@@ -4868,6 +5407,106 @@ async function wmSignIn(email, password) {
     }
   });
 })();
+
+$('#wm-forgot-link')?.addEventListener('click', () => {
+  if ($('#wm-signin-form')) $('#wm-signin-form').style.display = 'none';
+  if ($('#wm-forgot-box')) $('#wm-forgot-box').style.display = 'block';
+  if ($('#wm-forgot-email') && $('#wm-email-input')?.value) $('#wm-forgot-email').value = $('#wm-email-input').value.trim();
+});
+$('#wm-forgot-back-btn')?.addEventListener('click', () => {
+  if ($('#wm-forgot-box')) $('#wm-forgot-box').style.display = 'none';
+  if ($('#wm-signin-form')) $('#wm-signin-form').style.display = 'block';
+});
+$('#wm-forgot-send-btn')?.addEventListener('click', async () => {
+  const email = ($('#wm-forgot-email')?.value || '').trim().toLowerCase();
+  const msg = $('#wm-forgot-msg');
+  if (!email) return;
+  const btn = $('#wm-forgot-send-btn');
+  btn.disabled = true;
+  try {
+    const res = await resellerFetch('/webmail/forgot-password', { method: 'POST', body: JSON.stringify({ email }) });
+    if (msg) {
+      msg.style.display = 'block';
+      msg.style.background = '#ecfdf5';
+      msg.style.color = '#065f46';
+      msg.textContent = `Reset link sent to ${res.recoveryHint || 'your recovery email'}. Check your inbox!`;
+    }
+  } catch (e) {
+    if (msg) {
+      msg.style.display = 'block';
+      msg.style.background = '#fef2f2';
+      msg.style.color = '#991b1b';
+      msg.textContent = e.message;
+    }
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+(function initWmResetFromUrl() {
+  const params = new URLSearchParams(window.location.search);
+  const tok = params.get('wmResetToken');
+  if (!tok) return;
+  switchView('webmail');
+  $('#wm-reset-modal-backdrop')?.classList.add('open');
+  $('#wm-reset-modal-close')?.addEventListener('click', () => $('#wm-reset-modal-backdrop')?.classList.remove('open'));
+  $('#wm-reset-save-btn')?.addEventListener('click', async () => {
+    const newPassword = $('#wm-reset-new-pass')?.value || '';
+    const msg = $('#wm-reset-msg');
+    if (newPassword.length < 6) {
+      if (msg) { msg.style.display = 'block'; msg.style.background = '#fef2f2'; msg.style.color = '#991b1b'; msg.textContent = 'Password must be at least 6 characters'; }
+      return;
+    }
+    try {
+      const r = await resellerFetch('/webmail/reset-password', { method: 'POST', body: JSON.stringify({ token: tok, newPassword }) });
+      if (msg) { msg.style.display = 'block'; msg.style.background = '#ecfdf5'; msg.style.color = '#065f46'; msg.textContent = `Password updated for ${r.mailbox}! You can sign in now.`; }
+      if ($('#wm-email-input')) $('#wm-email-input').value = r.mailbox;
+      window.history.replaceState({}, '', window.location.pathname);
+    } catch (e) {
+      if (msg) { msg.style.display = 'block'; msg.style.background = '#fef2f2'; msg.style.color = '#991b1b'; msg.textContent = e.message; }
+    }
+  });
+})();
+
+$('#wm-settings-btn')?.addEventListener('click', async () => {
+  if (!wmSession) return;
+  try {
+    const p = await resellerFetch('/webmail/profile/get', {
+      method: 'POST',
+      body: JSON.stringify({ email: wmSession.email, password: wmSession.password }),
+    });
+    if ($('#wm-settings-name')) $('#wm-settings-name').value = p.displayName || '';
+    if ($('#wm-settings-recovery')) $('#wm-settings-recovery').value = p.recoveryEmail || '';
+    if ($('#wm-settings-new-pass')) $('#wm-settings-new-pass').value = '';
+  } catch {}
+  $('#wm-settings-modal-backdrop')?.classList.add('open');
+});
+$('#wm-settings-modal-close')?.addEventListener('click', () => $('#wm-settings-modal-backdrop')?.classList.remove('open'));
+$('#wm-settings-modal-done')?.addEventListener('click', () => $('#wm-settings-modal-backdrop')?.classList.remove('open'));
+$('#wm-settings-save-btn')?.addEventListener('click', async () => {
+  if (!wmSession) return;
+  const displayName = ($('#wm-settings-name')?.value || '').trim();
+  const recoveryEmail = ($('#wm-settings-recovery')?.value || '').trim().toLowerCase();
+  const newPassword = $('#wm-settings-new-pass')?.value || '';
+  const btn = $('#wm-settings-save-btn');
+  btn.disabled = true;
+  try {
+    await resellerFetch('/webmail/profile', {
+      method: 'POST',
+      body: JSON.stringify({ email: wmSession.email, password: wmSession.password, displayName, recoveryEmail, newPassword }),
+    });
+    if (newPassword) {
+      wmSession.password = newPassword;
+      sessionStorage.setItem('iecloudbase-wm', JSON.stringify(wmSession));
+      if ($('#wm-settings-new-pass')) $('#wm-settings-new-pass').value = '';
+    }
+    setStatus('Mail profile & password updated', 'connected');
+  } catch (e) {
+    setStatus(e.message, 'error');
+  } finally {
+    btn.disabled = false;
+  }
+});
 
 wmLoginBtn.addEventListener('click', () => {
   const email = wmEmailInput.value.trim();
@@ -5503,6 +6142,7 @@ function renderWmSigModalPreview() {
 }
 
 $('#wm-signature-btn')?.addEventListener('click', () => {
+  $('#wm-settings-modal-backdrop')?.classList.remove('open');
   if ($('#wm-sig-enabled')) $('#wm-sig-enabled').checked = Boolean(wmBusinessSignature.enabled);
   if ($('#wm-sig-fullname')) $('#wm-sig-fullname').value = wmBusinessSignature.fullName || '';
   if ($('#wm-sig-title')) $('#wm-sig-title').value = wmBusinessSignature.jobTitle || '';
@@ -8963,6 +9603,7 @@ function renderWmContactGroupsList() {
 }
 
 $('#wm-contact-groups-btn')?.addEventListener('click', async () => {
+  $('#wm-settings-modal-backdrop')?.classList.remove('open');
   await loadWmContactGroups();
   $('#wm-contact-groups-modal-backdrop')?.classList.add('open');
 });
