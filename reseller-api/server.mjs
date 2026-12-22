@@ -4050,7 +4050,7 @@ const server = http.createServer(async (req, res) => {
         ioIn: 'Video Topic / Brief',
         ioOut: 'Scene-by-Scene Script + Visual Prompts + Concept Media',
         backbone: 'Auto-Router (All 24 GPU Models)',
-        baseModel: 'qwen3:8b',
+        baseModel: 'llama3.2:3b',
         systemPrompt: 'You are MoneyPrinterTurbo, an automated video production agent. Write a punchy hook, scene-by-scene narration script, and visual diffusion prompts for each scene.',
       },
       {
@@ -4060,7 +4060,7 @@ const server = http.createServer(async (req, res) => {
         ioIn: 'Shorts / Reels Idea',
         ioOut: 'Shot List + Captions + Narration Script',
         backbone: 'Auto-Router (All 24 GPU Models)',
-        baseModel: 'gemma4:e4b',
+        baseModel: 'llama3.2:3b',
         systemPrompt: 'You are ShortGPT, an automated short-form video agent. Structure a 30-60s vertical video with pacing, captions, voiceover lines, and B-roll prompts.',
       },
       {
@@ -4185,30 +4185,30 @@ const server = http.createServer(async (req, res) => {
         mediaModel = 'bark-small:gpu';
       }
 
-      // Try real Netcup agent runtime first (live yfinance/Deriv OHLC + Crawl4AI + Smolagents + Modal GPU)
+      // Try real Netcup agent runtime first (live yfinance/Deriv OHLC + Crawl4AI + Multi-Model Video/Image/Audio + Modal GPU)
       try {
         const gwRes = await fetch(`${AI_GATEWAY_BASE}/v1/agent/run`, {
           method: 'POST',
           headers: { Authorization: `Bearer ${AI_GATEWAY_KEY}`, 'Content-Type': 'application/json' },
           body: JSON.stringify({ agentId: agent.id, agentName: agent.name, prompt, systemPrompt: agent.systemPrompt, model: chosenLlm }),
-          signal: AbortSignal.timeout(180000),
+          signal: AbortSignal.timeout(360000),
         });
         if (gwRes.ok) {
           const gwData = await gwRes.json();
           if (gwData && gwData.content) {
-            let media = null;
-            if (mediaModel) {
+            let media = gwData.media || null;
+            if (!media && mediaModel) {
               try {
                 const mr = await fetch(`${AI_GATEWAY_BASE}/v1/media/generate`, {
                   method: 'POST',
                   headers: { Authorization: `Bearer ${AI_GATEWAY_KEY}`, 'Content-Type': 'application/json' },
                   body: JSON.stringify({ model: mediaModel, prompt: prompt.slice(0, 180), aspectRatio: '16:9' }),
-                  signal: AbortSignal.timeout(120000),
+                  signal: AbortSignal.timeout(180000),
                 });
                 if (mr.ok) media = await mr.json().catch(() => null);
               } catch {}
             }
-            const tokens = Math.max(200, Number(gwData.tokens || 350)) + (media ? 2500 : 0);
+            const tokens = Math.max(200, Number(gwData.tokens || 350));
             if (authUser.id) {
               const fresh = await loadPlatformState();
               if (!fresh.aiUsage) fresh.aiUsage = {};
