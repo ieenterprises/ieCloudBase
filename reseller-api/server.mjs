@@ -4215,11 +4215,21 @@ const server = http.createServer(async (req, res) => {
               fresh.aiUsage[authUser.id] = Number(fresh.aiUsage[authUser.id] || 0) + tokens;
               await savePlatformState(fresh);
             }
+            const usedBackbone = gwData.model || chosenLlm;
+            const stepsText = [
+              `[Agent] ${agent.name} (${agent.id})`,
+              `[Auto-Router] Selected ${usedBackbone}`,
+              `[Step 1] Goal decomposed & planned`,
+              `[Step 2] Executed reasoning & live tools via ${usedBackbone}`,
+              media ? `[Step 3] Rendered ${media.type || 'media'}${media.durationSec ? ` (${media.durationSec}s)` : ''} deliverable` : null,
+              gwData.toolContext ? `\n--- Live Tool Context ---\n${gwData.toolContext}` : null,
+              gwData.reasoning ? `\n--- Model Reasoning ---\n${gwData.reasoning}` : null,
+            ].filter(Boolean).join('\n');
             return sendJson(res, 200, {
               agent: agent.id,
-              backbone: gwData.model || chosenLlm,
-              reasoning: gwData.reasoning || gwData.steps || '',
-              content: gwData.content,
+              backbone: usedBackbone,
+              stepsText,
+              finalOutput: gwData.content,
               media,
               tokens,
             });

@@ -2769,15 +2769,33 @@ $('#ai-test-send-btn')?.addEventListener('click', async () => {
           if (thinkSummary) thinkSummary.textContent = `Agent Execution Trace (${agElapsed}s · click to expand)`;
           thinkOut.textContent = res.stepsText;
         }
-        if (out) out.textContent = res.finalOutput || '(Empty agent output)';
+        if (out) out.textContent = res.finalOutput || res.content || '(Empty agent output)';
         if (res.media?.dataUrl && mediaOut) {
           const mediaUrl = dataUrlToBlobUrl(res.media.dataUrl);
           mediaOut.style.display = 'block';
-          mediaOut.innerHTML = `
-            <div style="margin-bottom:8px; font-size:12px; color:var(--text-muted);">Agent Generated Concept Image</div>
-            <img src="${mediaUrl}" alt="Agent generated visual" style="max-width:100%; max-height:440px; object-fit:contain; border-radius:8px; display:block; margin-bottom:10px;" />
-            <a href="${mediaUrl}" download="iecloudbase-agent-concept.jpg" class="btn btn-primary btn-sm">Download Image</a>
-          `;
+          if (res.media.type === 'video') {
+            mediaOut.innerHTML = `
+              <div style="margin-bottom:8px; font-size:12px; color:var(--text-muted);">Agent Generated Video (${escapeHtml(res.media.durationSec || 30)}s MP4 with Audio)</div>
+              <video id="ai-gen-video-el" controls playsinline preload="auto" src="${mediaUrl}" style="width:100%; max-height:460px; border-radius:8px; background:#000; display:block; margin-bottom:10px;"></video>
+              <a href="${mediaUrl}" download="iecloudbase-agent-video.mp4" class="btn btn-primary btn-sm">Download Video (MP4)</a>
+            `;
+            const vEl = $('#ai-gen-video-el');
+            if (vEl) { vEl.muted = false; vEl.volume = 1.0; }
+          } else if (res.media.type === 'audio') {
+            mediaOut.innerHTML = `
+              <div style="margin-bottom:8px; font-size:12px; color:var(--text-muted);">Agent Generated Audio (${escapeHtml(res.media.voice || 'Neural TTS')})</div>
+              <audio id="ai-gen-audio-el" controls preload="auto" src="${mediaUrl}" style="width:100%; margin-bottom:10px;"></audio>
+              <a href="${mediaUrl}" download="iecloudbase-agent-audio.mp3" class="btn btn-primary btn-sm">Download Audio</a>
+            `;
+            const aEl = $('#ai-gen-audio-el');
+            if (aEl) { aEl.muted = false; aEl.volume = 1.0; }
+          } else {
+            mediaOut.innerHTML = `
+              <div style="margin-bottom:8px; font-size:12px; color:var(--text-muted);">Agent Generated Concept Image</div>
+              <img src="${mediaUrl}" alt="Agent generated visual" style="max-width:100%; max-height:440px; object-fit:contain; border-radius:8px; display:block; margin-bottom:10px;" />
+              <a href="${mediaUrl}" download="iecloudbase-agent-concept.jpg" class="btn btn-primary btn-sm">Download Image</a>
+            `;
+          }
         }
         loadAiModelsView();
         return;
