@@ -2599,24 +2599,33 @@ function applyDashboardData(d) {
   if ($('#dash-ai-requests')) $('#dash-ai-requests').textContent = isUnlimited
     ? `${Number(ai.totalRequests || 0).toLocaleString()} requests · Unlimited (Admin)`
     : `${Number(ai.totalRequests || 0).toLocaleString()} requests · ${pct}% quota used`;
-  const sbTotal = Math.max(Number(d.sandboxes?.total || 0), (typeof allSandboxes !== 'undefined' ? allSandboxes.length : 0));
-  const sbRun = Math.max(Number(d.sandboxes?.running || 0), (typeof allSandboxes !== 'undefined' ? allSandboxes.filter((s) => String(s.status || s.state || '').toLowerCase() === 'running').length : 0));
+  const safeArr = (fn) => {
+    try { const v = fn(); return Array.isArray(v) ? v : []; } catch { return []; }
+  };
+  const sbArr = safeArr(() => allSandboxes);
+  const paasArr = safeArr(() => paasProjects);
+  const domArr = safeArr(() => allDomains);
+  const snapArr = safeArr(() => cachedSnapshotsList);
+  const keyArr = safeArr(() => allApiKeys);
+
+  const sbTotal = Math.max(Number(d.sandboxes?.total || 0), sbArr.length);
+  const sbRun = Math.max(Number(d.sandboxes?.running || 0), sbArr.filter((s) => String(s.status || s.state || '').toLowerCase() === 'running').length);
   if ($('#dash-sb-count')) $('#dash-sb-count').textContent = String(sbTotal);
   if ($('#dash-sb-meta')) $('#dash-sb-meta').textContent = `${sbRun} running · Click to manage`;
-  const appSvc = Math.max(Number(d.appHosting?.totalServices || 0), (typeof paasProjects !== 'undefined' ? paasProjects.reduce((acc, p) => acc + (p.environments || []).reduce((a, e) => a + (e.applications || []).length + (e.compose || []).length + (e.postgres || []).length + (e.redis || []).length, 0), 0) : 0));
-  const appProj = Math.max(Number(d.appHosting?.projects || 0), (typeof paasProjects !== 'undefined' ? paasProjects.length : 0));
+  const appSvc = Math.max(Number(d.appHosting?.totalServices || 0), paasArr.reduce((acc, p) => acc + (p.environments || []).reduce((a, e) => a + (e.applications || []).length + (e.compose || []).length + (e.postgres || []).length + (e.redis || []).length, 0), 0));
+  const appProj = Math.max(Number(d.appHosting?.projects || 0), paasArr.length);
   if ($('#dash-app-count')) $('#dash-app-count').textContent = String(appSvc);
   if ($('#dash-app-meta')) $('#dash-app-meta').textContent = `${Math.max(Number(d.appHosting?.runningServices || 0), appSvc)} running · ${appProj} project(s)`;
-  const domCount = Math.max(Number(d.domains?.count || 0), (typeof allDomains !== 'undefined' ? allDomains.length : 0));
+  const domCount = Math.max(Number(d.domains?.count || 0), domArr.length);
   if ($('#dash-dom-count')) $('#dash-dom-count').textContent = String(domCount);
-  const snapCount = Math.max(Number(d.snapshots?.count || 0), (typeof cachedSnapshotsList !== 'undefined' ? cachedSnapshotsList.length : 0));
+  const snapCount = Math.max(Number(d.snapshots?.count || 0), snapArr.length);
   if ($('#dash-snap-count')) $('#dash-snap-count').textContent = String(snapCount);
   if ($('#dash-mail-count')) $('#dash-mail-count').textContent = String(d.email?.mailboxes ?? 0);
   if ($('#dash-mail-meta')) $('#dash-mail-meta').textContent = `${d.email?.mailboxes ?? 0} mailbox(es) · ${d.email?.domains ?? 0} email domain(s)`;
   if ($('#dash-in-tok')) $('#dash-in-tok').textContent = Number(ai.inputTokens || 0).toLocaleString();
   if ($('#dash-out-tok')) $('#dash-out-tok').textContent = Number(ai.outputTokens || 0).toLocaleString();
   if ($('#dash-req-total')) $('#dash-req-total').textContent = Number(ai.totalRequests || 0).toLocaleString();
-  if ($('#dash-keys-active')) $('#dash-keys-active').textContent = String(Math.max(Number(d.apiKeys?.active || 0), (typeof allApiKeys !== 'undefined' ? allApiKeys.filter((k) => !k.revoked_at).length : 0)));
+  if ($('#dash-keys-active')) $('#dash-keys-active').textContent = String(Math.max(Number(d.apiKeys?.active || 0), keyArr.filter((k) => !k.revoked_at).length));
   if ($('#dash-chart-req-total')) $('#dash-chart-req-total').textContent = Number(ai.totalRequests || 0).toLocaleString();
   if ($('#dash-chart-tok-total')) $('#dash-chart-tok-total').textContent = used.toLocaleString();
   renderDashboardChart('#dash-chart-requests', '#dash-chart-req-legend', ai.dailySeries || [], 'requests');
@@ -2639,7 +2648,7 @@ function applyDashboardData(d) {
 }
 
 async function loadDashboardView() {
-  applyDashboardData({});
+  try { applyDashboardData({}); } catch {}
   try {
     const d = await resellerFetch('/dashboard/overview');
     applyDashboardData(d);
@@ -3408,6 +3417,7 @@ function renderPlanCardsGrid(containerId, isLanding = false) {
 
   const applyUserSession = (user) => {
     platformCurrentUser = user;
+    try { loadDashboardView(); } catch {}
     document.documentElement.classList.remove('auth-boot-hidden');
     const isAdmin = user?.role === 'admin';
     document.body.classList.toggle('is-admin', isAdmin);
