@@ -78,6 +78,7 @@ let currentAbortController = null;
 let client = null;
 
 const VIEW_TITLES = {
+  dashboard: 'Dashboard',
   sandboxes: 'Sandboxes',
   apps: 'App Hosting',
   details: 'Sandbox Details',
@@ -124,7 +125,9 @@ function switchView(viewName) {
     sec.classList.toggle('active', sec.id === `view-${viewName}`);
   });
   topbarPageTitle.textContent = VIEW_TITLES[viewName] || 'ieCloudbase';
-  if (viewName === 'playground') {
+  if (viewName === 'dashboard') {
+    loadDashboardView();
+  } else if (viewName === 'playground') {
     const aiPaneVisible = $('#playground-ai-pane')?.style.display !== 'none';
     if (aiPaneVisible) {
       if (!$('#ai-test-model-select')?.options?.length) loadAiModelsView();
@@ -342,6 +345,7 @@ function getClient() {
 // --- Persistence ---
 function loadSettings() {
   refreshSandboxes();
+  loadDashboardView();
 }
 
 // --- Helpers ---
@@ -2491,6 +2495,53 @@ function setAiCatalogTab(tab) {
 
 $('#ai-tab-models-btn')?.addEventListener('click', () => setAiCatalogTab('models'));
 $('#ai-tab-agents-btn')?.addEventListener('click', () => setAiCatalogTab('agents'));
+
+async function loadDashboardView() {
+  try {
+    const d = await resellerFetch('/dashboard/overview');
+    const ai = d.ai || {};
+    const used = Number(ai.weightedTokens || 0);
+    const limit = Number(ai.tokenLimit || 5000000);
+    const pct = Math.min(100, Math.round((used / Math.max(1, limit)) * 100));
+    if ($('#dash-welcome-sub') && d.user?.email) {
+      $('#dash-welcome-sub').textContent = `Signed in as ${d.user.email} · Real-time usage across all ieCloudbase services.`;
+    }
+    if ($('#dash-ai-tokens')) $('#dash-ai-tokens').textContent = `${used.toLocaleString()} / ${(limit / 1e6).toFixed(0)}M`;
+    if ($('#dash-ai-bar')) $('#dash-ai-bar').style.width = `${pct}%`;
+    if ($('#dash-ai-requests')) $('#dash-ai-requests').textContent = `${Number(ai.totalRequests || 0).toLocaleString()} requests · ${pct}% quota used`;
+    if ($('#dash-sb-count')) $('#dash-sb-count').textContent = String(d.sandboxes?.total ?? 0);
+    if ($('#dash-sb-meta')) $('#dash-sb-meta').textContent = `${d.sandboxes?.running ?? 0} running · Click to manage`;
+    if ($('#dash-app-count')) $('#dash-app-count').textContent = String(d.appHosting?.totalServices ?? 0);
+    if ($('#dash-app-meta')) $('#dash-app-meta').textContent = `${d.appHosting?.runningServices ?? 0} running · ${d.appHosting?.projects ?? 0} project(s)`;
+    if ($('#dash-dom-count')) $('#dash-dom-count').textContent = String(d.domains?.count ?? 0);
+    if ($('#dash-mail-count')) $('#dash-mail-count').textContent = String(d.email?.mailboxes ?? 0);
+    if ($('#dash-mail-meta')) $('#dash-mail-meta').textContent = `${d.email?.mailboxes ?? 0} mailbox(es) · ${d.email?.domains ?? 0} email domain(s)`;
+    if ($('#dash-in-tok')) $('#dash-in-tok').textContent = Number(ai.inputTokens || 0).toLocaleString();
+    if ($('#dash-out-tok')) $('#dash-out-tok').textContent = Number(ai.outputTokens || 0).toLocaleString();
+    if ($('#dash-req-total')) $('#dash-req-total').textContent = Number(ai.totalRequests || 0).toLocaleString();
+    if ($('#dash-keys-active')) $('#dash-keys-active').textContent = String(d.apiKeys?.active ?? 0);
+
+    const tbody = $('#dash-models-tbody');
+    if (tbody) {
+      const rows = ai.topModels || [];
+      tbody.innerHTML = rows.length
+        ? rows.map((m) => `
+          <tr>
+            <td><code style="font-weight:600;">${escapeHtml(m.model)}</code></td>
+            <td>${Number(m.requests || 0).toLocaleString()}</td>
+            <td>${Number(m.inputTokens || 0).toLocaleString()}</td>
+            <td>${Number(m.outputTokens || 0).toLocaleString()}</td>
+            <td><strong>${Number(m.weightedTokens || 0).toLocaleString()}</strong></td>
+          </tr>`).join('')
+        : '<tr><td colspan="5"><div class="empty-box"><p>No AI requests recorded yet. Try AI Models in Playground or call the API.</p></div></td></tr>';
+    }
+  } catch (e) {
+    console.warn('Dashboard load warning:', e.message);
+  }
+}
+window.switchView = switchView;
+window.setPlaygroundMode = setPlaygroundMode;
+$('#dash-refresh-btn')?.addEventListener('click', loadDashboardView);
 
 async function loadAiModelsView() {
   const tbody = $('#ai-models-tbody');

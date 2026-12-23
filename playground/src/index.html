@@ -2234,7 +2234,11 @@
 
       <div class="nav-group-label">Compute</div>
       <ul class="nav-list">
-        <li class="nav-item active" data-view="sandboxes" title="Sandboxes">
+        <li class="nav-item active" data-view="dashboard" title="Dashboard">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+          <span>Dashboard</span>
+        </li>
+        <li class="nav-item" data-view="sandboxes" title="Sandboxes">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
           <span>Sandboxes</span>
           <span class="nav-pill" id="nav-sandbox-count">0</span>
@@ -2313,7 +2317,7 @@
         <img id="topbar-brand-logo" src="https://raw.githubusercontent.com/ieenterprises/logo/main/Company%20Logo%203.png" alt="ieCloudbase" style="display:none; width:26px; height:26px; border-radius:50%; object-fit:contain; border:1px solid var(--border); background:#ffffff;" />
         <span>ieCloudbase</span>
         <span>/</span>
-        <strong id="topbar-page-title">Sandboxes</strong>
+        <strong id="topbar-page-title">Dashboard</strong>
         <script>if(document.documentElement.classList.contains('standalone-mail-mode')){document.getElementById('topbar-page-title').textContent='Mail';document.getElementById('topbar-brand-logo').style.display='inline-block';}</script>
       </div>
       <div class="topbar-spacer"></div>
@@ -2331,8 +2335,101 @@
       <span id="status">Connected</span>
     </header>
 
-    <!-- VIEW 1: SANDBOXES PAGE (Default) -->
-    <section id="view-sandboxes" class="view-container active">
+    <!-- VIEW 0: USER DASHBOARD -->
+    <section id="view-dashboard" class="view-container active">
+      <div class="page-body">
+        <div class="page-header" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+          <div>
+            <h1 style="margin:0; font-size:22px;">Dashboard</h1>
+            <p id="dash-welcome-sub" style="margin:4px 0 0; font-size:13px; color:var(--text-secondary);">Overview of your AI usage, Sandboxes, App Hosting, Domains, Email Hosting, and API Keys.</p>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="dash-refresh-btn">Refresh</button>
+        </div>
+
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:12px; margin-bottom:18px;">
+          <div class="dom-card" style="cursor:pointer;" onclick="switchView('aimodels')">
+            <div style="font-size:11.5px; color:var(--text-muted); font-weight:600; text-transform:uppercase;">AI Models Quota</div>
+            <div id="dash-ai-tokens" style="font-size:20px; font-weight:700; margin:6px 0 4px;">0 / 5M</div>
+            <div style="height:6px; background:#e2e8f0; border-radius:999px; overflow:hidden; margin-bottom:6px;"><div id="dash-ai-bar" style="height:100%; width:0%; background:#0f172a;"></div></div>
+            <div id="dash-ai-requests" style="font-size:12px; color:var(--text-secondary);">0 requests</div>
+          </div>
+
+          <div class="dom-card" style="cursor:pointer;" onclick="switchView('sandboxes')">
+            <div style="font-size:11.5px; color:var(--text-muted); font-weight:600; text-transform:uppercase;">Sandboxes</div>
+            <div id="dash-sb-count" style="font-size:20px; font-weight:700; margin:6px 0 4px;">0</div>
+            <div id="dash-sb-meta" style="font-size:12px; color:var(--text-secondary);">0 running · Click to manage</div>
+          </div>
+
+          <div class="dom-card" style="cursor:pointer;" onclick="switchView('apps')">
+            <div style="font-size:11.5px; color:var(--text-muted); font-weight:600; text-transform:uppercase;">App Hosting</div>
+            <div id="dash-app-count" style="font-size:20px; font-weight:700; margin:6px 0 4px;">0</div>
+            <div id="dash-app-meta" style="font-size:12px; color:var(--text-secondary);">0 running services · 0 projects</div>
+          </div>
+
+          <div class="dom-card" style="cursor:pointer;" onclick="switchView('domains')">
+            <div style="font-size:11.5px; color:var(--text-muted); font-weight:600; text-transform:uppercase;">Domains</div>
+            <div id="dash-dom-count" style="font-size:20px; font-weight:700; margin:6px 0 4px;">0</div>
+            <div id="dash-dom-meta" style="font-size:12px; color:var(--text-secondary);">Manage DNS &amp; routes →</div>
+          </div>
+
+          <div class="dom-card" style="cursor:pointer;" onclick="switchView('email')">
+            <div style="font-size:11.5px; color:var(--text-muted); font-weight:600; text-transform:uppercase;">Email Hosting</div>
+            <div id="dash-mail-count" style="font-size:20px; font-weight:700; margin:6px 0 4px;">0</div>
+            <div id="dash-mail-meta" style="font-size:12px; color:var(--text-secondary);">0 mailboxes · 0 email domains</div>
+          </div>
+        </div>
+
+        <div class="dom-card" style="margin-bottom:18px;">
+          <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+            <div>
+              <h3 style="margin:0; font-size:15px;">AI Usage &amp; Telemetry</h3>
+              <p style="margin:2px 0 0; font-size:12px; color:var(--text-secondary);">Live token consumption across Playground &amp; Unified API Keys</p>
+            </div>
+            <div style="display:flex; gap:8px;">
+              <button type="button" class="btn btn-secondary btn-sm" onclick="switchView('playground'); setPlaygroundMode('ai');">Open AI Playground</button>
+              <button type="button" class="btn btn-primary btn-sm" onclick="switchView('apikeys')">Manage API Keys</button>
+            </div>
+          </div>
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:10px; margin-bottom:14px;">
+            <div style="background:#f8fafc; border:1px solid var(--border); border-radius:8px; padding:10px 12px;">
+              <div style="font-size:11px; color:var(--text-muted);">INPUT TOKENS</div>
+              <div id="dash-in-tok" style="font-size:17px; font-weight:700; margin-top:2px;">0</div>
+            </div>
+            <div style="background:#f8fafc; border:1px solid var(--border); border-radius:8px; padding:10px 12px;">
+              <div style="font-size:11px; color:var(--text-muted);">OUTPUT TOKENS</div>
+              <div id="dash-out-tok" style="font-size:17px; font-weight:700; margin-top:2px;">0</div>
+            </div>
+            <div style="background:#f8fafc; border:1px solid var(--border); border-radius:8px; padding:10px 12px;">
+              <div style="font-size:11px; color:var(--text-muted);">TOTAL REQUESTS</div>
+              <div id="dash-req-total" style="font-size:17px; font-weight:700; margin-top:2px;">0</div>
+            </div>
+            <div style="background:#f8fafc; border:1px solid var(--border); border-radius:8px; padding:10px 12px;">
+              <div style="font-size:11px; color:var(--text-muted);">ACTIVE API KEYS</div>
+              <div id="dash-keys-active" style="font-size:17px; font-weight:700; margin-top:2px;">0</div>
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>MODEL</th>
+                  <th>REQUESTS</th>
+                  <th>INPUT TOKENS</th>
+                  <th>OUTPUT TOKENS</th>
+                  <th>WEIGHTED QUOTA USED</th>
+                </tr>
+              </thead>
+              <tbody id="dash-models-tbody">
+                <tr><td colspan="5"><div class="empty-box"><p>No AI requests recorded yet. Try AI Models in Playground or call the API.</p></div></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 1: SANDBOXES PAGE -->
+    <section id="view-sandboxes" class="view-container">
       <div class="page-body">
         <div class="page-header">
           <div>

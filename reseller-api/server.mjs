@@ -3938,6 +3938,31 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
+    function recordAiDetailedUsage(state, userId, modelId, rawIn, rawOut, weighted) {
+      if (!userId) return;
+      if (!state.aiUsage) state.aiUsage = {};
+      state.aiUsage[userId] = Number(state.aiUsage[userId] || 0) + weighted;
+      if (!state.aiUsageDetails) state.aiUsageDetails = {};
+      const det = state.aiUsageDetails[userId] || (state.aiUsageDetails[userId] = {
+        totalRequests: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        weightedTokens: 0,
+        byModel: {},
+      });
+      det.totalRequests = Number(det.totalRequests || 0) + 1;
+      det.inputTokens = Number(det.inputTokens || 0) + Number(rawIn || 0);
+      det.outputTokens = Number(det.outputTokens || 0) + Number(rawOut || 0);
+      det.weightedTokens = Number(state.aiUsage[userId] || 0);
+      const mKey = String(modelId || 'unknown');
+      if (!det.byModel) det.byModel = {};
+      const bm = det.byModel[mKey] || (det.byModel[mKey] = { requests: 0, inputTokens: 0, outputTokens: 0, weightedTokens: 0 });
+      bm.requests += 1;
+      bm.inputTokens += Number(rawIn || 0);
+      bm.outputTokens += Number(rawOut || 0);
+      bm.weightedTokens += weighted;
+    }
+
     function getAiModelTokenWeight(modelId) {
       const m = String(modelId || '').toLowerCase();
       if (/claude-opus|claude-fable|kimi-k3(?!\.\d)/.test(m)) return 40;
@@ -4039,8 +4064,7 @@ const server = http.createServer(async (req, res) => {
         const tokens = rawTokens * getAiModelTokenWeight(reqModel);
         if (authUser.id) {
           const fresh = await loadPlatformState();
-          if (!fresh.aiUsage) fresh.aiUsage = {};
-          fresh.aiUsage[authUser.id] = Number(fresh.aiUsage[authUser.id] || 0) + tokens;
+          recordAiDetailedUsage(fresh, authUser.id, reqModel, Math.round(rawTokens * 0.4), Math.round(rawTokens * 0.6), tokens);
           await savePlatformState(fresh);
         }
         return;
@@ -4048,12 +4072,13 @@ const server = http.createServer(async (req, res) => {
       const txt = await r.text();
       try {
         const parsed = JSON.parse(txt);
-        const rawTokens = Number(parsed?.usage?.total_tokens || 0);
+        const rawIn = Number(parsed?.usage?.prompt_tokens || 0);
+        const rawOut = Number(parsed?.usage?.completion_tokens || 0);
+        const rawTokens = Number(parsed?.usage?.total_tokens || (rawIn + rawOut) || 0);
         const tokens = rawTokens * getAiModelTokenWeight(reqModel);
         if (tokens > 0 && authUser.id) {
           const fresh = await loadPlatformState();
-          if (!fresh.aiUsage) fresh.aiUsage = {};
-          fresh.aiUsage[authUser.id] = Number(fresh.aiUsage[authUser.id] || 0) + tokens;
+          recordAiDetailedUsage(fresh, authUser.id, reqModel, rawIn, rawOut, tokens);
           await savePlatformState(fresh);
         }
       } catch {}
@@ -4637,12 +4662,122 @@ const server = http.createServer(async (req, res) => {
       if (entry?.userId && entry.userId !== '__admin__' && entry.role !== 'admin') {
         const weight = getAiModelTokenWeight(model);
         const weighted = Math.round(rawTokens * weight);
-        if (!state.aiUsage) state.aiUsage = {};
-        state.aiUsage[entry.userId] = Number(state.aiUsage[entry.userId] || 0) + weighted;
+        const rawIn = Number(body.inputTokens || Math.round(rawTokens * 0.4));
+        const rawOut = Number(body.outputTokens || Math.round(rawTokens * 0.6));
+        recordAiDetailedUsage(state, entry.userId, model, rawIn, rawOut, weighted);
         await savePlatformState(state);
         return sendJson(res, 200, { ok: true, recorded: weighted, weight });
       }
       return sendJson(res, 200, { ok: true, recorded: 0 });
+    }
+
+    if (req.method === 'GET' && pathname === '/dashboard/overview') {
+      const authUser = await getAuthUser(req);
+      if (!authUser) return sendJson(res, 401, { error: 'Sign in required' });
+      const state = await loadPlatformState();
+      const isAdmin = authUser.role === 'admin';
+      const uid = authUser.id;
+
+      // 1. AI Usage
+      const weightedTokens = Number(state.aiUsage?.[uid] || 0);
+      const det = state.aiUsageDetails?.[uid] || {};
+      const topModels = Object.entries(det.byModel || {})
+        .map(([model, v]) => ({ model, ...v }))
+        .sort((a, b) => (b.weightedTokens || 0) - (a.weightedTokens || 0))
+        .slice(0, 10);
+      const hasActivePass = isAdmin || Boolean(
+        (state.subscriptions || []).find(
+          (s) => s.userId === uid && s.status === 'active' && String(s.plan || '').toLowerCase() === 'ai_models' && Number(s.paidUntil || 0) > Date.now(),
+        ),
+      );
+
+      // 2. Sandboxes (live count)
+      let sandboxesTotal = 0;
+      let sandboxesRunning = 0;
+      try {
+        const sbList = await new Promise((resolve) => {
+          const sreq = https.request(
+            {
+              hostname: SANDBOX_HOST,
+              port: 443,
+              path: '/sandboxes',
+              method: 'GET',
+              servername: SANDBOX_HOST,
+              headers: { 'X-Api-Key': SANDBOX_ADMIN_KEY },
+              lookup: (_h, opts, cb) => (opts?.all ? cb(null, [{ address: STALWART_IP, family: 4 }]) : cb(null, STALWART_IP, 4)),
+            },
+            (sr) => {
+              const chunks = [];
+              sr.on('data', (c) => chunks.push(c));
+              sr.on('end', () => {
+                try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { resolve([]); }
+              });
+            },
+          );
+          sreq.setTimeout(3500, () => { sreq.destroy(); resolve([]); });
+          sreq.on('error', () => resolve([]));
+          sreq.end();
+        });
+        if (Array.isArray(sbList)) {
+          const ownedSb = state.resources?.sandboxes || {};
+          const scoped = isAdmin ? sbList : sbList.filter((s) => ownedSb[s.id] === uid);
+          sandboxesTotal = scoped.length;
+          sandboxesRunning = scoped.filter((s) => String(s.state || s.status || '').toLowerCase() === 'running').length;
+        }
+      } catch {}
+
+      // 3. App Hosting (Dokploy)
+      let appProjects = 0;
+      let appServicesRunning = 0;
+      let appServicesTotal = 0;
+      try {
+        const projects = await dokploy('/api/project.all');
+        if (Array.isArray(projects)) {
+          const ownedProj = state.resources?.projects || {};
+          const scopedProj = isAdmin ? projects : projects.filter((p) => ownedProj[p.projectId] === uid);
+          appProjects = scopedProj.length;
+          for (const p of scopedProj) {
+            for (const env of p.environments || []) {
+              const svcs = [...(env.applications || []), ...(env.compose || []), ...(env.postgres || []), ...(env.redis || [])];
+              appServicesTotal += svcs.length;
+              appServicesRunning += svcs.filter((x) => !x.applicationStatus || x.applicationStatus === 'done' || x.applicationStatus === 'running').length;
+            }
+          }
+        }
+      } catch {}
+
+      // 4. Domains, Email Hosting & API Keys
+      const ownedEmailDomains = state.resources?.emailDomains || {};
+      const emailDomainsCount = isAdmin
+        ? Object.keys(ownedEmailDomains).length
+        : Object.values(ownedEmailDomains).filter((u) => u === uid).length;
+      const ownedMailboxes = state.resources?.mailboxes || {};
+      const mailboxesCount = isAdmin
+        ? Object.keys(ownedMailboxes).length
+        : Object.values(ownedMailboxes).filter((u) => u === uid).length;
+      const savedKeys = Object.values(state.resources?.savedApiKeys || {});
+      const activeKeysCount = savedKeys.filter((k) => !k.revoked && (isAdmin || k.userId === uid)).length;
+      const domainsCount = (state.domains || []).filter((d) => isAdmin || d.userId === uid).length;
+      const activeSubscriptions = (state.subscriptions || []).filter((s) => (isAdmin || s.userId === uid) && s.status === 'active' && Number(s.paidUntil || 0) > Date.now()).length;
+
+      return sendJson(res, 200, {
+        user: { email: authUser.email, role: authUser.role },
+        ai: {
+          weightedTokens,
+          tokenLimit: 5000000,
+          totalRequests: Number(det.totalRequests || 0),
+          inputTokens: Number(det.inputTokens || 0),
+          outputTokens: Number(det.outputTokens || 0),
+          hasActivePass,
+          topModels,
+        },
+        sandboxes: { total: sandboxesTotal, running: sandboxesRunning },
+        appHosting: { projects: appProjects, runningServices: appServicesRunning, totalServices: appServicesTotal },
+        domains: { count: domainsCount },
+        email: { domains: emailDomainsCount, mailboxes: mailboxesCount },
+        apiKeys: { active: activeKeysCount },
+        subscriptions: { active: activeSubscriptions },
+      });
     }
 
     // --- Sandbox Snapshots & Images ---
