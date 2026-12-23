@@ -800,13 +800,13 @@ async function getAuthUser(req) {
   if (apiKey && apiKey.startsWith('sbk_')) {
     const kh = crypto.createHash('sha256').update(apiKey).digest('hex');
     const entry = (state.resources?.unifiedKeys || {})[kh];
-    if (entry) {
-      const user = state.users.find((u) => u.id === entry.userId);
-      if (user && !user.suspended) return user;
-      if (entry.role === 'admin' || entry.userId === '__admin__') {
-        return { id: entry.userId || '__admin__', email: entry.email || ADMIN_EMAIL, role: 'admin' };
+      if (entry && !entry.revoked) {
+        const user = state.users.find((u) => u.id === entry.userId);
+        if (user && !user.suspended) return user;
+        if (entry.role === 'admin' || entry.userId === '__admin__') {
+          return { id: entry.userId || '__admin__', email: entry.email || ADMIN_EMAIL, role: 'admin' };
+        }
       }
-    }
   }
   return null;
 }
@@ -1096,10 +1096,11 @@ const server = http.createServer(async (req, res) => {
       if (req.headers['content-length']) fwdHeaders['Content-Length'] = req.headers['content-length'];
       if (req.headers['accept']) fwdHeaders['Accept'] = req.headers['accept'];
 
+      const cleanProxyBase = targetPath.split('?')[0];
+      const isKeysEndpoint = (req.method === 'GET' || req.method === 'POST') && (cleanProxyBase.endsWith('/keys') || cleanProxyBase === '/admin/tenants');
       const shouldFilterJson =
-        isNonAdmin &&
-        ((req.method === 'GET' && (targetPath.split('?')[0] === '/sandboxes' || targetPath.split('?')[0].endsWith('/keys'))) ||
-          (req.method === 'POST' && (targetPath.split('?')[0] === '/sandboxes' || targetPath.split('?')[0].endsWith('/keys'))));
+        isKeysEndpoint ||
+        (isNonAdmin && (req.method === 'GET' || req.method === 'POST') && cleanProxyBase === '/sandboxes');
 
       const proxyReq = https.request(
         {
@@ -1143,8 +1144,22 @@ const server = http.createServer(async (req, res) => {
                   const owned = pState.resources?.sandboxes || {};
                   parsed = parsed.filter((sb) => owned[sb.id] === authUser.id);
                 } else if (req.method === 'GET' && cleanPath.endsWith('/keys') && Array.isArray(parsed)) {
-                  const owned = pState.resources?.apiKeys || {};
-                  parsed = parsed.filter((k) => owned[k.id] === authUser.id);
+                  if (isNonAdmin && authUser) {
+                    const owned = pState.resources?.apiKeys || {};
+                    parsed = parsed.filter((k) => owned[k.id] === authUser.id);
+                  }
+                  const deleted = pState.resources?.deletedApiKeys || {};
+                  const saved = pState.resources?.savedApiKeys || {};
+                  parsed = parsed
+                    .filter((k) => !deleted[k.id])
+                    .map((k) => {
+                      const sk = saved[k.id];
+                      return {
+                        ...k,
+                        fullKey: sk?.key || k.fullKey || '',
+                        revoked_at: k.revoked_at || (sk?.revoked ? sk.revokedAt || new Date().toISOString() : null),
+                      };
+                    });
                 } else if (req.method === 'POST' && cleanPath === '/sandboxes' && parsed?.id) {
                   if (sandboxGate?.consume) await sandboxGate.consume(parsed.id, parsed.name || parsed.id);
                   await recordResourceOwnership('sandboxes', parsed.id, authUser, {
@@ -1153,20 +1168,32 @@ const server = http.createServer(async (req, res) => {
                     amountUsd: sandboxGate?.prePaidSub ? 0 : pState.pricing.prices.sandbox,
                     paymentRef: sandboxGate?.payment?.reference,
                   });
-                } else if (req.method === 'POST' && cleanPath.endsWith('/keys') && parsed?.id) {
-                  await recordResourceOwnership('apiKeys', parsed.id, authUser, { name: parsed.name || parsed.id });
-                  if (parsed.key) {
-                    const stK = await loadPlatformState();
-                    if (!stK.resources.unifiedKeys) stK.resources.unifiedKeys = {};
-                    const kh = crypto.createHash('sha256').update(String(parsed.key)).digest('hex');
-                    stK.resources.unifiedKeys[kh] = {
-                      id: parsed.id,
-                      userId: authUser?.id || '__admin__',
-                      email: authUser?.email || ADMIN_EMAIL,
-                      role: authUser?.role || 'admin',
-                      name: parsed.name || parsed.id,
-                    };
-                    await savePlatformState(stK);
+                } else if (req.method === 'POST' && (cleanPath.endsWith('/keys') || cleanPath === '/admin/tenants')) {
+                  const keyObj = cleanPath === '/admin/tenants' ? parsed?.key : parsed;
+                  const rawSecret = keyObj?.api_key || (typeof keyObj?.key === 'string' ? keyObj.key : '');
+                  if (keyObj?.id) {
+                    if (authUser) await recordResourceOwnership('apiKeys', keyObj.id, authUser, { name: keyObj.name || parsed?.name || keyObj.id });
+                    if (rawSecret) {
+                      const stK = await loadPlatformState();
+                      if (!stK.resources.unifiedKeys) stK.resources.unifiedKeys = {};
+                      if (!stK.resources.savedApiKeys) stK.resources.savedApiKeys = {};
+                      const kh = crypto.createHash('sha256').update(String(rawSecret)).digest('hex');
+                      stK.resources.savedApiKeys[keyObj.id] = {
+                        key: String(rawSecret),
+                        tenantId: keyObj.tenant_id || parsed?.id || cleanPath.split('/')[3] || '',
+                        userId: authUser?.id || '__admin__',
+                        revoked: false,
+                      };
+                      stK.resources.unifiedKeys[kh] = {
+                        id: keyObj.id,
+                        userId: authUser?.id || '__admin__',
+                        email: authUser?.email || ADMIN_EMAIL,
+                        role: authUser?.role || 'admin',
+                        name: keyObj.name || parsed?.name || keyObj.id,
+                        revoked: false,
+                      };
+                      await savePlatformState(stK);
+                    }
                   }
                 }
                 const outBuf = Buffer.from(JSON.stringify(parsed));
@@ -4180,7 +4207,104 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && pathname === '/ai/agents') {
       const authUser = await getAuthUser(req);
       if (!authUser) return sendJson(res, 401, { error: 'Sign in required' });
-      return sendJson(res, 200, { agents: AI_AGENTS });
+      return sendJson(res, 200, { agents: [] });
+    }
+
+    const keyToggleMatch = pathname.match(/^\/api-keys\/([^/]+)\/toggle-revoke$/);
+    if (req.method === 'POST' && keyToggleMatch) {
+      const authUser = await getAuthUser(req);
+      if (!authUser) return sendJson(res, 401, { error: 'Sign in required' });
+      const keyId = decodeURIComponent(keyToggleMatch[1]);
+      const body = await readBody(req);
+      const revoke = String(body.action || 'revoke').toLowerCase() === 'revoke';
+      const st = await loadPlatformState();
+      if (!st.resources.savedApiKeys) st.resources.savedApiKeys = {};
+      if (!st.resources.unifiedKeys) st.resources.unifiedKeys = {};
+      const owned = st.resources?.apiKeys || {};
+      if (authUser.role !== 'admin' && owned[keyId] && owned[keyId] !== authUser.id) {
+        return sendJson(res, 403, { error: 'Forbidden' });
+      }
+      if (!st.resources.savedApiKeys[keyId]) st.resources.savedApiKeys[keyId] = { key: '', revoked: revoke };
+      st.resources.savedApiKeys[keyId].revoked = revoke;
+      st.resources.savedApiKeys[keyId].revokedAt = revoke ? new Date().toISOString() : null;
+      for (const kh of Object.keys(st.resources.unifiedKeys)) {
+        if (st.resources.unifiedKeys[kh]?.id === keyId) {
+          st.resources.unifiedKeys[kh].revoked = revoke;
+        }
+      }
+      await savePlatformState(st);
+      return sendJson(res, 200, { ok: true, keyId, revoked: revoke });
+    }
+
+    const keyDeleteMatch = pathname.match(/^\/api-keys\/([^/]+)$/);
+    if (req.method === 'DELETE' && keyDeleteMatch) {
+      const authUser = await getAuthUser(req);
+      if (!authUser) return sendJson(res, 401, { error: 'Sign in required' });
+      const keyId = decodeURIComponent(keyDeleteMatch[1]);
+      const tenantId = url.searchParams.get('tenantId') || '';
+      const st = await loadPlatformState();
+      const owned = st.resources?.apiKeys || {};
+      if (authUser.role !== 'admin' && owned[keyId] && owned[keyId] !== authUser.id) {
+        return sendJson(res, 403, { error: 'Forbidden' });
+      }
+      if (!st.resources.deletedApiKeys) st.resources.deletedApiKeys = {};
+      st.resources.deletedApiKeys[keyId] = true;
+      if (st.resources.savedApiKeys) delete st.resources.savedApiKeys[keyId];
+      if (st.resources.apiKeys) delete st.resources.apiKeys[keyId];
+      if (st.resources.unifiedKeys) {
+        for (const kh of Object.keys(st.resources.unifiedKeys)) {
+          if (st.resources.unifiedKeys[kh]?.id === keyId) delete st.resources.unifiedKeys[kh];
+        }
+      }
+      await savePlatformState(st);
+      if (tenantId) {
+        try {
+          await new Promise((resolve) => {
+            const dreq = https.request(
+              {
+                hostname: SANDBOX_HOST,
+                port: 443,
+                path: `/admin/tenants/${encodeURIComponent(tenantId)}/keys/${encodeURIComponent(keyId)}`,
+                method: 'DELETE',
+                servername: SANDBOX_HOST,
+                headers: { 'X-Api-Key': SANDBOX_ADMIN_KEY },
+                lookup: (_h, opts, cb) => (opts?.all ? cb(null, [{ address: STALWART_IP, family: 4 }]) : cb(null, STALWART_IP, 4)),
+              },
+              () => resolve(),
+            );
+            dreq.on('error', () => resolve());
+            dreq.end();
+          });
+        } catch {}
+      }
+      return sendJson(res, 200, { ok: true, deleted: keyId });
+    }
+
+    if (req.method === 'GET' && pathname === '/ai/ollama/search') {
+      const authUser = await getAuthUser(req);
+      if (!authUser || authUser.role !== 'admin') return sendJson(res, 403, { error: 'Admin access required' });
+      const q = String(url.searchParams.get('q') || '').trim();
+      const target = q ? `https://ollama.com/search?q=${encodeURIComponent(q)}` : 'https://ollama.com/library';
+      try {
+        const resp = await fetch(target, { headers: { 'User-Agent': 'ieCloudbase-ModelCatalog/1.0' }, signal: AbortSignal.timeout(10000) });
+        const html = await resp.text();
+        const models = [];
+        const seen = new Set();
+        const itemRe = /href="\/library\/([^"/?#]+)"[\s\S]{0,900}?(?:<p[^>]*>([\s\S]*?)<\/p>)?/g;
+        let m;
+        while ((m = itemRe.exec(html)) !== null && models.length < 24) {
+          const name = m[1].trim();
+          if (!name || seen.has(name) || name.includes('.')) continue;
+          seen.add(name);
+          const block = m[0];
+          const summary = (m[2] || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+          const tags = [...new Set([...block.matchAll(/<span[^>]*x-test-size[^>]*>([^<]+)<\/span>/g)].map((t) => t[1].trim()))].slice(0, 5);
+          models.push({ name, summary, tags });
+        }
+        return sendJson(res, 200, { query: q, models });
+      } catch (e) {
+        return sendJson(502, { error: `Ollama search failed: ${e.message}` });
+      }
     }
 
     const billedAgentJobs = globalThis.__billedAgentJobs || (globalThis.__billedAgentJobs = new Set());
@@ -4388,59 +4512,22 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && pathname === '/ai/pull') {
       const authUser = await getAuthUser(req);
       if (!authUser) return sendJson(res, 401, { error: 'Sign in required' });
+      if (authUser.role !== 'admin') return sendJson(res, 403, { error: 'Only Admin can search and pull new AI models from Ollama' });
       const body = await readBody(req);
       const model = String(body.model || '').trim().toLowerCase();
       if (!model) return sendJson(res, 400, { error: 'Model name is required' });
-
-      // Check installed models + Ollama free open-weights registry first
-      let installed = [];
-      try {
-        const mr = await fetch(`${AI_GATEWAY_BASE}/v1/models`, {
-          headers: { Authorization: `Bearer ${AI_GATEWAY_KEY}` },
-          signal: AbortSignal.timeout(5000),
-        });
-        const md = await mr.json().catch(() => ({ data: [] }));
-        installed = md.data || [];
-      } catch {}
-      const info = await resolveOllamaModelSizeGb(model, installed);
-      if (!info.valid) {
-        return sendJson(res, 400, { error: 'This model has not been added to ieCloudbase yet — more models will be added to our servers soon.' });
+      const r = await fetch(`${AI_GATEWAY_BASE}/admin/pull`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${AI_GATEWAY_KEY}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model }),
+        signal: AbortSignal.timeout(300000),
+      });
+      const txt = await r.text();
+      if (!r.ok) {
+        res.writeHead(r.status, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+        return res.end(txt);
       }
-
-      const modelFeeUsd = Number(Math.max(2, 2 + info.sizeGb * 1).toFixed(2));
-      const gate = await requirePaidOrAdmin(req, res, { action: `ai_model_${model}`, amountUsd: modelFeeUsd, deferConsume: true });
-      if (!gate.allowed) return;
-
-      if (!info.alreadyInstalled) {
-        const r = await fetch(`${AI_GATEWAY_BASE}/admin/pull`, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${AI_GATEWAY_KEY}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ model }),
-        });
-        const txt = await r.text();
-        if (!r.ok) {
-          res.writeHead(r.status, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
-          return res.end(txt);
-        }
-      }
-
-      if (gate.consume) await gate.consume(model, model);
-      const st = await loadPlatformState();
-      if (!st.resources.userAiModels) st.resources.userAiModels = {};
-      if (!Array.isArray(st.resources.userAiModels[authUser.id])) st.resources.userAiModels[authUser.id] = [];
-      if (!st.resources.userAiModels[authUser.id].includes(model)) {
-        st.resources.userAiModels[authUser.id].push(model);
-      }
-      await savePlatformState(st);
-      if (authUser.role !== 'admin') {
-        await recordResourceOwnership('aiModels', `${authUser.id}:${model}`, authUser, {
-          name: `AI Model: ${model} (${info.sizeGb.toFixed(1)} GB)`,
-          plan: 'ai_model',
-          amountUsd: modelFeeUsd,
-          paymentRef: gate.payment?.reference,
-        });
-      }
-      return sendJson(res, 200, { status: 'success', model, sizeGb: Number(info.sizeGb.toFixed(2)), monthlyUsd: authUser.role === 'admin' ? 0 : modelFeeUsd });
+      return sendJson(res, 200, { status: 'success', model });
     }
 
     if (req.method === 'POST' && pathname === '/ai/verify-key') {
@@ -4453,6 +4540,7 @@ const server = http.createServer(async (req, res) => {
       const state = await loadPlatformState();
       const entry = (state.resources?.unifiedKeys || {})[kh];
       if (!entry) return sendJson(res, 401, { allowed: false, error: 'Invalid API key' });
+      if (entry.revoked) return sendJson(res, 401, { allowed: false, error: 'API key is revoked (suspended)' });
       if (entry.role === 'admin') return sendJson(res, 200, { allowed: true, role: 'admin', email: entry.email });
       const hasAiPlan = (state.subscriptions || []).some(
         (s) => s.userId === entry.userId && s.status === 'active' && String(s.plan || '').toLowerCase() === 'ai_models' && Number(s.paidUntil || 0) > Date.now(),

@@ -2253,9 +2253,9 @@
           <span>Snapshots</span>
           <span class="nav-pill">Soon</span>
         </li>
-        <li class="nav-item" data-view="aimodels" title="AI Models &amp; Agents">
+        <li class="nav-item" data-view="aimodels" title="AI Models">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.8L18.5 9.5l-4.7 1.7L12 16l-1.8-4.8L5.5 9.5l4.7-1.7L12 3z"/><path d="M19 15v4M21 17h-4M5 16v3M6.5 17.5h-3"/></svg>
-          <span>AI Models &amp; Agents</span>
+          <span>AI Models</span>
           <span class="nav-pill" id="nav-ai-count">0</span>
         </li>
       </ul>
@@ -2533,7 +2533,7 @@
       <div class="playground-toolbar" style="flex-wrap:wrap; gap:10px;">
         <div style="display:inline-flex; background:#f1f5f9; border:1px solid var(--border); border-radius:8px; padding:3px; gap:4px;">
           <button type="button" class="btn btn-sm btn-primary" id="pg-mode-sandbox-btn" style="border-radius:6px;">Sandbox Terminal</button>
-          <button type="button" class="btn btn-sm btn-secondary" id="pg-mode-ai-btn" style="border-radius:6px; border:none; background:transparent;">AI Models &amp; Agents</button>
+          <button type="button" class="btn btn-sm btn-secondary" id="pg-mode-ai-btn" style="border-radius:6px; border:none; background:transparent;">AI Models</button>
         </div>
         <div id="pg-sandbox-controls" style="display:flex; align-items:center; gap:8px; flex:1; flex-wrap:wrap;">
           <button class="btn btn-secondary btn-sm" id="back-to-sandboxes-btn">← Sandboxes</button>
@@ -2557,10 +2557,10 @@
         <div class="dom-card" style="max-width:920px;">
           <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
             <div>
-              <h3 style="margin:0; font-size:16px;">AI Models &amp; Agents Playground</h3>
-              <p style="margin:3px 0 0; font-size:12.5px; color:var(--text-secondary);">Stream text &amp; code live, run autonomous AI agents, attach Image / Video / Audio, or generate Images, Audio &amp; Videos.</p>
+              <h3 style="margin:0; font-size:16px;">AI Models Playground</h3>
+              <p style="margin:3px 0 0; font-size:12.5px; color:var(--text-secondary);">Stream text &amp; code live, attach Image / Video / Audio, or generate Images, Audio &amp; Videos.</p>
             </div>
-            <button type="button" class="btn btn-secondary btn-sm" id="pg-goto-aimodels-btn">Manage Models &amp; Agents →</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="pg-goto-aimodels-btn">Manage AI Models →</button>
           </div>
           <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:10px; align-items:center;">
             <select id="ai-test-model-select" class="select" style="min-width:220px;"></select>
@@ -5855,8 +5855,8 @@ YOUR_HOSTNAME</pre>
       <div class="page-body">
         <div class="page-header" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
           <div>
-            <h1 style="margin:0; font-size:22px;">AI Models &amp; Agents</h1>
-            <p style="margin:4px 0 0; font-size:13px; color:var(--text-secondary);">Run multimodal (text, image, audio, video), code generation, reasoning, embeddings, and agent models from one unified endpoint.</p>
+            <h1 style="margin:0; font-size:22px;">AI Models</h1>
+            <p style="margin:4px 0 0; font-size:13px; color:var(--text-secondary);">Run multimodal (text, image, audio, video), code generation, reasoning, and embeddings models from one unified endpoint.</p>
           </div>
           <div style="display:flex; gap:8px; align-items:center;">
             <span class="badge badge-running" id="ai-gw-badge">Connected</span>
@@ -5868,23 +5868,18 @@ YOUR_HOSTNAME</pre>
           <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; font-size:13px;">
             <strong style="color:var(--text-primary);">ieCloudbase AI API URL:</strong>
             <code id="ai-public-api-url" style="background:#ffffff; border:1px solid var(--border); padding:4px 10px; border-radius:6px; font-size:12.5px; color:#0f172a;">https://ai.iecloudbase.com/v1</code>
-            <span style="font-size:12px; color:var(--text-muted);">Pair this URL with your Unified API Key from <strong>API Keys</strong> to power your web applications and AI agents.</span>
+            <span style="font-size:12px; color:var(--text-muted);">Pair this URL with your Unified API Key from <strong>API Keys</strong> to power your web applications.</span>
           </div>
           <button type="button" class="btn btn-secondary btn-sm" id="ai-copy-url-btn">Copy URL</button>
         </div>
 
-        <div class="dom-card" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:16px;">
-          <strong style="font-size:13px;">Pull New AI Model:</strong>
-          <input type="text" id="ai-pull-model-inp" class="input" placeholder="e.g. gemma4:e4b, qwen2.5-coder:3b, or deepseek-r1:7b" style="flex:1; min-width:220px; margin-bottom:0;" />
-          <button type="button" class="btn btn-primary btn-sm" id="ai-pull-btn">+ Pull Model</button>
-        </div>
-
-        <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
-          <div style="display:inline-flex; background:#f1f5f9; border:1px solid var(--border); border-radius:8px; padding:3px; gap:4px;">
-            <button type="button" class="btn btn-sm btn-primary" id="ai-tab-models-btn" style="border-radius:6px;">Models <span class="count-pill" id="ai-tab-models-pill" style="margin-left:4px;">0</span></button>
-            <button type="button" class="btn btn-sm btn-secondary" id="ai-tab-agents-btn" style="border-radius:6px; border:none; background:transparent;">AI Agents <span class="count-pill" id="ai-tab-agents-pill" style="margin-left:4px;">5</span></button>
+        <div class="dom-card admin-only-ui" style="margin-bottom:16px;">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <strong style="font-size:13px;">Search &amp; Pull AI Model:</strong>
+            <input type="text" id="ai-pull-model-inp" class="input" placeholder="Search AI models (e.g. qwen4, qwen3, gemma4, deepseek-r1)" style="flex:1; min-width:220px; margin-bottom:0;" />
+            <button type="button" class="btn btn-primary btn-sm" id="ai-ollama-search-btn">Search</button>
           </div>
-          <span style="font-size:12px; color:var(--text-muted);">Autonomous multi-step agents &amp; GPU models powered by ieCloudbase</span>
+          <div id="ai-ollama-results" style="display:none; margin-top:12px; border-top:1px solid var(--border); padding-top:10px;"></div>
         </div>
 
         <div id="ai-models-tab-pane">
@@ -5909,31 +5904,6 @@ YOUR_HOSTNAME</pre>
           <div class="table-footer">
             <span id="ai-footer-count">0 of 0 model(s)</span>
             <span>AI Models</span>
-          </div>
-        </div>
-        </div>
-
-        <div id="ai-agents-tab-pane" style="display:none;">
-        <div class="table-card" style="margin-bottom:18px;">
-          <div class="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>AGENT NAME <span class="count-pill" id="ai-agents-table-count">5</span></th>
-                <th>ROLE &amp; TOOLS</th>
-                <th>INPUT / OUTPUT</th>
-                <th>BACKBONE</th>
-                <th style="text-align:right;">ACTIONS</th>
-              </tr>
-            </thead>
-            <tbody id="ai-agents-tbody">
-              <tr><td colspan="5"><div class="empty-box"><p>Loading AI agents...</p></div></td></tr>
-            </tbody>
-          </table>
-          </div>
-          <div class="table-footer">
-            <span id="ai-agents-footer-count">5 of 5 agent(s)</span>
-            <span>Autonomous AI Agents</span>
           </div>
         </div>
         </div>

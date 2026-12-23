@@ -89,7 +89,7 @@ const VIEW_TITLES = {
   apikeys: 'API Keys',
   billing: 'Billing & Account',
   snapshots: 'Snapshots',
-  aimodels: 'AI Models & Agents',
+  aimodels: 'AI Models',
 };
 
 // Details view refs
@@ -1464,7 +1464,33 @@ function renderApiKeysTable() {
     tdName.textContent = meta.name || k.tenantName;
 
     const tdKey = document.createElement('td');
-    tdKey.innerHTML = `<span class="mono-id">sbk_${k.prefix || '••••••••'}_••••••••••••</span>`;
+    const maskedVal = `sbk_${k.prefix || '••••••••'}_••••••••••••`;
+    const fullVal = k.fullKey || meta.fullKey || '';
+    if (fullVal) {
+      tdKey.innerHTML = `
+        <div style="display:inline-flex; align-items:center; gap:6px;">
+          <span class="mono-id api-key-val" data-masked="${escapeHtml(maskedVal)}" data-full="${escapeHtml(fullVal)}" data-shown="0">${escapeHtml(maskedVal)}</span>
+          <button type="button" class="btn btn-secondary btn-sm api-key-eye-btn" title="Preview / Hide API key" style="padding:2px 7px; font-size:11px;">Show</button>
+          <button type="button" class="btn btn-secondary btn-sm api-key-copy-btn" title="Copy full API key" style="padding:2px 7px; font-size:11px;">Copy</button>
+        </div>`;
+      const valEl = tdKey.querySelector('.api-key-val');
+      const eyeBtn = tdKey.querySelector('.api-key-eye-btn');
+      const copyBtn = tdKey.querySelector('.api-key-copy-btn');
+      eyeBtn?.addEventListener('click', () => {
+        const shown = valEl.dataset.shown === '1';
+        valEl.textContent = shown ? valEl.dataset.masked : valEl.dataset.full;
+        valEl.dataset.shown = shown ? '0' : '1';
+        eyeBtn.textContent = shown ? 'Show' : 'Hide';
+      });
+      copyBtn?.addEventListener('click', async () => {
+        try { await navigator.clipboard.writeText(fullVal); } catch {}
+        copyBtn.textContent = 'Copied!';
+        setTimeout(() => { copyBtn.textContent = 'Copy'; }, 1500);
+        setStatus('Copied full API key to clipboard', 'connected');
+      });
+    } else {
+      tdKey.innerHTML = `<span class="mono-id" title="Create a new key to enable anytime preview & copy">${escapeHtml(maskedVal)}</span>`;
+    }
 
     const tdPerm = document.createElement('td');
     tdPerm.innerHTML = isRevoked
@@ -1486,13 +1512,16 @@ function renderApiKeysTable() {
     const tdActions = document.createElement('td');
     const wrap = document.createElement('div');
     wrap.className = 'row-actions';
-    if (!isRevoked) {
-      const revokeBtn = document.createElement('button');
-      revokeBtn.className = 'btn btn-danger-ghost btn-sm';
-      revokeBtn.textContent = 'Revoke';
-      revokeBtn.addEventListener('click', () => revokeApiKey(k.tenant_id, k.id));
-      wrap.appendChild(revokeBtn);
-    }
+    const toggleBtn = document.createElement('button');
+    toggleBtn.className = isRevoked ? 'btn btn-secondary btn-sm' : 'btn btn-danger-ghost btn-sm';
+    toggleBtn.textContent = isRevoked ? 'Reinstate' : 'Revoke';
+    toggleBtn.addEventListener('click', () => toggleRevokeApiKey(k.id, isRevoked ? 'reinstate' : 'revoke'));
+    wrap.appendChild(toggleBtn);
+    const delBtn = document.createElement('button');
+    delBtn.className = 'btn btn-danger-ghost btn-sm';
+    delBtn.textContent = 'Delete';
+    delBtn.addEventListener('click', () => deleteApiKeyCompletely(k.tenant_id, k.id));
+    wrap.appendChild(delBtn);
     tdActions.appendChild(wrap);
 
     tr.append(tdName, tdKey, tdPerm, tdCreated, tdLastUsed, tdExpires, tdActions);
@@ -1500,14 +1529,30 @@ function renderApiKeysTable() {
   });
 }
 
-async function revokeApiKey(tenantId, keyId) {
+async function toggleRevokeApiKey(keyId, action) {
   try {
-    setStatus('Revoking API key...');
-    await adminFetch(`/admin/tenants/${tenantId}/keys/${keyId}`, { method: 'DELETE' });
-    setStatus('API key revoked', 'connected');
+    setStatus(action === 'revoke' ? 'Revoking API key...' : 'Reinstating API key...');
+    await resellerFetch(`/api-keys/${encodeURIComponent(keyId)}/toggle-revoke`, {
+      method: 'POST',
+      body: JSON.stringify({ action }),
+    });
+    setStatus(action === 'revoke' ? 'API key revoked (suspended)' : 'API key reinstated', 'connected');
     await refreshApiKeys();
   } catch (e) {
-    setStatus(`Revoke failed: ${e.message}`, 'error');
+    setStatus(`Action failed: ${e.message}`, 'error');
+  }
+}
+
+async function deleteApiKeyCompletely(tenantId, keyId) {
+  try {
+    setStatus('Deleting API key...');
+    await resellerFetch(`/api-keys/${encodeURIComponent(keyId)}?tenantId=${encodeURIComponent(tenantId || '')}`, {
+      method: 'DELETE',
+    });
+    setStatus('API key deleted permanently', 'connected');
+    await refreshApiKeys();
+  } catch (e) {
+    setStatus(`Delete failed: ${e.message}`, 'error');
   }
 }
 
@@ -1582,6 +1627,7 @@ keyDrawerSubmitBtn.addEventListener('click', async () => {
         name: keyName,
         permission: keyPermissionMode,
         expires: keyExpiresInput.value || '-',
+        fullKey: createdKeyObj.api_key || '',
       };
       localStorage.setItem('iesandbox-key-meta', JSON.stringify(keyMetaMap));
     }
@@ -2448,24 +2494,15 @@ $('#ai-tab-agents-btn')?.addEventListener('click', () => setAiCatalogTab('agents
 
 async function loadAiModelsView() {
   const tbody = $('#ai-models-tbody');
-  const atbody = $('#ai-agents-tbody');
   const sel = $('#ai-test-model-select');
   try {
-    const [data, agData] = await Promise.all([
-      resellerFetch('/ai/models'),
-      resellerFetch('/ai/agents').catch(() => ({ agents: [] })),
-    ]);
+    const data = await resellerFetch('/ai/models');
     const models = data.models || [];
-    const agents = agData.agents || [];
     window.__cachedAiModels = models;
-    window.__cachedAiAgentIds = new Set(agents.map((a) => String(a.id || '').toLowerCase()));
+    window.__cachedAiAgentIds = new Set();
     if ($('#ai-public-api-url') && data.gatewayUrl) $('#ai-public-api-url').textContent = data.gatewayUrl;
     if ($('#ai-table-count')) $('#ai-table-count').textContent = String(models.length);
-    if ($('#ai-tab-models-pill')) $('#ai-tab-models-pill').textContent = String(models.length);
-    if ($('#ai-tab-agents-pill')) $('#ai-tab-agents-pill').textContent = String(agents.length);
-    if ($('#ai-agents-table-count')) $('#ai-agents-table-count').textContent = String(agents.length);
-    if ($('#ai-agents-footer-count')) $('#ai-agents-footer-count').textContent = `${agents.length} of ${agents.length} agent(s)`;
-    if ($('#nav-ai-count')) $('#nav-ai-count').textContent = String(models.length + agents.length);
+    if ($('#nav-ai-count')) $('#nav-ai-count').textContent = String(models.length);
     if ($('#ai-footer-count')) $('#ai-footer-count').textContent = `${models.length} of ${models.length} model(s)`;
     if ($('#ai-gw-badge')) { $('#ai-gw-badge').textContent = 'Connected'; $('#ai-gw-badge').className = 'badge badge-running'; }
 
@@ -2482,47 +2519,13 @@ async function loadAiModelsView() {
     if ($('#ai-usage-meta')) {
       $('#ai-usage-meta').textContent = usage.isAdmin
         ? 'Admin workspace · Unmetered API & Playground token access'
-        : (usage.hasActivePass ? 'AI Models & Agents Pass active · 3,000,000 tokens/month included' : 'Activate AI Models & Agents Pass or run prompts in Playground to track usage');
+        : (usage.hasActivePass ? 'AI Models Pass active · 3,000,000 tokens/month included' : 'Activate AI Models Pass or run prompts in Playground to track usage');
     }
 
-    if (sel && (models.length > 0 || agents.length > 0)) {
+    if (sel && models.length > 0) {
       const prev = sel.value;
-      const modelOpts = models.map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.id)}</option>`).join('');
-      const agentOpts = agents.map((a) => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.name)} (${escapeHtml(a.id)})</option>`).join('');
-      sel.innerHTML = `<optgroup label="AI Models">${modelOpts}</optgroup>${agentOpts ? `<optgroup label="AI Agents">${agentOpts}</optgroup>` : ''}`;
-      if (prev && (models.some((m) => m.id === prev) || agents.some((a) => a.id === prev))) sel.value = prev;
-    }
-    if (atbody) {
-      atbody.innerHTML = agents.map((a) => `
-        <tr>
-          <td><code style="font-weight:700; font-size:13px;">${escapeHtml(a.id)}</code><div style="font-size:11.5px; color:var(--text-muted); margin-top:2px;">${escapeHtml(a.name)}</div></td>
-          <td style="font-size:12.5px; color:var(--text-secondary);">${escapeHtml(a.role)}</td>
-          <td style="font-size:11.5px; line-height:1.45; min-width:210px; white-space:normal;">
-            <div><span style="color:var(--text-muted); font-weight:600;">In:</span> <span style="color:#0f172a;">${escapeHtml(a.ioIn)}</span></div>
-            <div><span style="color:var(--text-muted); font-weight:600;">Out:</span> <span style="color:#047857; font-weight:600;">${escapeHtml(a.ioOut)}</span></div>
-          </td>
-          <td style="font-size:12px; color:var(--text-muted);">${escapeHtml(a.backbone)}</td>
-          <td style="text-align:right; white-space:nowrap;">
-            <button type="button" class="btn btn-secondary btn-sm ai-copy-model-btn" data-model="${escapeHtml(a.id)}">Copy ID</button>
-            <button type="button" class="btn btn-primary btn-sm ai-use-agent-btn" data-agent="${escapeHtml(a.id)}" style="margin-left:6px;">Run Agent</button>
-          </td>
-        </tr>
-      `).join('');
-      atbody.querySelectorAll('.ai-copy-model-btn').forEach((btn) => {
-        btn.addEventListener('click', async () => {
-          try { await navigator.clipboard.writeText(btn.dataset.model); } catch {}
-          setStatus(`Copied agent ID: ${btn.dataset.model}`, 'connected');
-        });
-      });
-      atbody.querySelectorAll('.ai-use-agent-btn').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          switchView('playground');
-          setPlaygroundMode('ai');
-          if (sel) sel.value = btn.dataset.agent;
-          updateAiGenOptionsVisibility();
-          $('#ai-test-prompt-inp')?.focus();
-        });
-      });
+      sel.innerHTML = models.map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.id)}</option>`).join('');
+      if (prev && models.some((m) => m.id === prev)) sel.value = prev;
     }
     if (tbody) {
       if (!models.length) {
@@ -2578,23 +2581,62 @@ $('#ai-copy-url-btn')?.addEventListener('click', async () => {
   setStatus(`Copied AI API URL: ${url}`, 'connected');
 });
 
-$('#ai-pull-btn')?.addEventListener('click', async () => {
-  const model = ($('#ai-pull-model-inp')?.value || '').trim();
-  if (!model) return setStatus('Enter a model name to pull (e.g. gemma4:12b)', 'error');
-  const btn = $('#ai-pull-btn');
-  btn.disabled = true;
-  btn.textContent = 'Pulling...';
+async function runOllamaCatalogSearch() {
+  const q = ($('#ai-pull-model-inp')?.value || '').trim();
+  const box = $('#ai-ollama-results');
+  const btn = $('#ai-ollama-search-btn');
+  if (!box) return;
+  if (btn) { btn.disabled = true; btn.textContent = 'Searching...'; }
+  box.style.display = 'block';
+  box.innerHTML = '<div style="font-size:12.5px; color:var(--text-muted);">Searching Ollama library...</div>';
   try {
-    await resellerFetch('/ai/pull', { method: 'POST', body: JSON.stringify({ model }) });
-    if ($('#ai-pull-model-inp')) $('#ai-pull-model-inp').value = '';
-    setStatus(`Pulled AI model: ${model}`, 'connected');
-    await loadAiModelsView();
+    const data = await resellerFetch(`/ai/ollama/search?q=${encodeURIComponent(q)}`);
+    const items = data.models || [];
+    if (!items.length) {
+      box.innerHTML = '<div style="font-size:12.5px; color:var(--text-muted);">No matching Ollama models found. You can still type an exact tag (e.g. <code>qwen3:8b</code>) and click + Pull Model.</div>';
+      return;
+    }
+    box.innerHTML = items.map((m) => {
+      const tagButtons = (m.tags && m.tags.length ? m.tags : ['latest']).map((t) => {
+        const fullTag = t === 'latest' ? m.name : `${m.name}:${t}`;
+        return `<button type="button" class="btn btn-primary btn-sm ai-ollama-pull-tag-btn" data-model="${escapeHtml(fullTag)}" style="padding:2px 8px; font-size:11px;">+ Pull ${escapeHtml(fullTag)}</button>`;
+      }).join(' ');
+      return `
+        <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; padding:8px 0; border-bottom:1px solid var(--border);">
+          <div style="min-width:220px; flex:1;">
+            <strong style="font-size:13px;">${escapeHtml(m.name)}</strong>
+            <div style="font-size:11.5px; color:var(--text-secondary); margin-top:2px;">${escapeHtml(m.summary || 'Ollama open-weight model')}</div>
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">${tagButtons}</div>
+        </div>`;
+    }).join('');
+    box.querySelectorAll('.ai-ollama-pull-tag-btn').forEach((pbtn) => {
+      pbtn.addEventListener('click', async () => {
+        const model = pbtn.dataset.model;
+        pbtn.disabled = true;
+        pbtn.textContent = 'Pulling...';
+        try {
+          await resellerFetch('/ai/pull', { method: 'POST', body: JSON.stringify({ model }) });
+          setStatus(`Pulled ${model} to Ollama + Modal GPU`, 'connected');
+          await loadAiModelsView();
+        } catch (err) {
+          setStatus(`Pull failed: ${err.message}`, 'error');
+        } finally {
+          pbtn.disabled = false;
+          pbtn.textContent = `+ Pull ${model}`;
+        }
+      });
+    });
   } catch (e) {
-    setStatus(`Pull failed: ${e.message}`, 'error');
+    box.innerHTML = `<div style="font-size:12.5px; color:#dc2626;">${escapeHtml(e.message)}</div>`;
   } finally {
-    btn.disabled = false;
-    btn.textContent = '+ Pull Model';
+    if (btn) { btn.disabled = false; btn.textContent = 'Search'; }
   }
+}
+
+$('#ai-ollama-search-btn')?.addEventListener('click', runOllamaCatalogSearch);
+$('#ai-pull-model-inp')?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); runOllamaCatalogSearch(); }
 });
 
 let aiAttachedParts = [];
@@ -3069,10 +3111,10 @@ function getPlatformPlansList() {
       bullets: ['1 isolated cloud sandbox environment', 'Interactive shell, file browser & previews', 'Custom Domain & Route port binding'],
     },
     {
-      id: 'ai_models', title: 'AI Models & Agents Pass', badge: 'AI Models', price: pr.aiModels ?? 15,
-      specs: '24 Models · 5 AI Agents · GPU',
-      where: 'Unlocks in: AI Models & Agents + Unified API Keys',
-      bullets: ['Unified AI API endpoint for your apps & agents', 'Includes 3,000,000 tokens/month usage quota', 'Multimodal (Text, Image, Audio, Video & Code)'],
+      id: 'ai_models', title: 'AI Models Pass', badge: 'AI Models', price: pr.aiModels ?? 15,
+      specs: '26+ Models · GPU',
+      where: 'Unlocks in: AI Models + Unified API Keys',
+      bullets: ['Unified AI API endpoint for your apps', 'Includes 3,000,000 tokens/month usage quota', 'Multimodal (Text, Image, Audio, Video & Code)'],
     },
   ];
 }
