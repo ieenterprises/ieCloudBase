@@ -2114,6 +2114,7 @@ async function loadBillingOverview() {
       if ($('#bp-email-dom')) $('#bp-email-dom').value = pr.emailDomain ?? 4;
       if ($('#bp-disk-gb')) $('#bp-disk-gb').value = pr.diskPerGb ?? 0.25;
       if ($('#bp-ai-models')) $('#bp-ai-models').value = pr.aiModels ?? 15;
+      if ($('#bp-ai-token-limit')) $('#bp-ai-token-limit').value = data.pricing?.aiTokenLimit ?? 5000000;
       const uTbody = $('#billing-users-tbody');
       const usersList = data.users || [];
       if ($('#admin-users-count-pill')) $('#admin-users-count-pill').textContent = String(usersList.length);
@@ -2337,6 +2338,7 @@ $('#billing-save-pricing-btn')?.addEventListener('click', async () => {
         usdToNgn: Number($('#bp-fx-ngn')?.value || 1600),
         fxBufferPct: Number($('#bp-fx-buf')?.value || 4),
         markupUsd: Number($('#bp-markup')?.value || 5),
+        aiTokenLimit: Number($('#bp-ai-token-limit')?.value || 5000000),
         prices: {
           webStarter: Number($('#bp-web-starter')?.value || 7),
           webStandard: Number($('#bp-web-standard')?.value || 25),
@@ -2496,6 +2498,46 @@ function setAiCatalogTab(tab) {
 $('#ai-tab-models-btn')?.addEventListener('click', () => setAiCatalogTab('models'));
 $('#ai-tab-agents-btn')?.addEventListener('click', () => setAiCatalogTab('agents'));
 
+function renderDashboardChart(containerId, legendId, series, metricKey) {
+  const box = $(containerId);
+  const leg = $(legendId);
+  if (!box) return;
+  const palette = ['#2563eb', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#06b6d4'];
+  const modelColors = {};
+  let cIdx = 0;
+  const getColor = (m) => {
+    if (!modelColors[m]) modelColors[m] = palette[cIdx++ % palette.length];
+    return modelColors[m];
+  };
+  const days = Array.isArray(series) ? series : [];
+  const maxVal = Math.max(1, ...days.map((d) => Number(d[metricKey] || 0)));
+  box.innerHTML = days.map((d) => {
+    const val = Number(d[metricKey] || 0);
+    const totalPct = val > 0 ? Math.max(6, Math.round((val / maxVal) * 100)) : 0;
+    const mods = Object.entries(d.byModel || {}).filter(([, mv]) => Number(mv[metricKey] || 0) > 0);
+    const segs = mods.length
+      ? mods.map(([mName, mv]) => {
+          const segPct = Math.max(8, Math.round((Number(mv[metricKey] || 0) / Math.max(1, val)) * 100));
+          return `<div title="${escapeHtml(mName)}: ${Number(mv[metricKey] || 0).toLocaleString()}" style="width:100%; height:${segPct}%; background:${getColor(mName)}; border-radius:2px;"></div>`;
+        }).join('')
+      : (val > 0 ? `<div style="width:100%; height:100%; background:#2563eb; border-radius:3px;"></div>` : '');
+    const lbl = (d.date || '').slice(5);
+    return `
+      <div style="flex:1; display:flex; flex-direction:column; align-items:center; height:100%; justify-content:flex-end; min-width:14px;">
+        <div title="${escapeHtml(d.date)}: ${val.toLocaleString()}" style="width:100%; max-width:22px; height:${totalPct}%; display:flex; flex-direction:column-reverse; gap:1px; overflow:hidden; border-radius:3px;">
+          ${segs}
+        </div>
+        <div style="font-size:9.5px; color:var(--text-muted); margin-top:4px; white-space:nowrap;">${escapeHtml(lbl)}</div>
+      </div>`;
+  }).join('');
+  if (leg) {
+    const keys = Object.keys(modelColors);
+    leg.innerHTML = keys.length
+      ? keys.map((m) => `<span style="display:inline-flex; align-items:center; gap:5px;"><span style="width:9px; height:9px; border-radius:2px; background:${modelColors[m]}; display:inline-block;"></span><code>${escapeHtml(m)}</code></span>`).join('')
+      : '<span style="color:var(--text-muted);">Usage breakdown by model will appear here as requests run.</span>';
+  }
+}
+
 async function loadDashboardView() {
   try {
     const d = await resellerFetch('/dashboard/overview');
@@ -2504,22 +2546,34 @@ async function loadDashboardView() {
     const limit = Number(ai.tokenLimit || 5000000);
     const pct = Math.min(100, Math.round((used / Math.max(1, limit)) * 100));
     if ($('#dash-welcome-sub') && d.user?.email) {
-      $('#dash-welcome-sub').textContent = `Signed in as ${d.user.email} · Real-time usage across all ieCloudbase services.`;
+      $('#dash-welcome-sub').textContent = `Signed in as ${d.user.email} (${d.user.role === 'admin' ? 'Admin · Full Platform Overview' : 'User Workspace'})`;
     }
-    if ($('#dash-ai-tokens')) $('#dash-ai-tokens').textContent = `${used.toLocaleString()} / ${(limit / 1e6).toFixed(0)}M`;
+    const limitLabel = limit >= 1e6 ? `${(limit / 1e6).toFixed(1).replace(/\.0$/, '')}M` : limit.toLocaleString();
+    if ($('#dash-ai-tokens')) $('#dash-ai-tokens').textContent = `${used.toLocaleString()} / ${limitLabel}`;
     if ($('#dash-ai-bar')) $('#dash-ai-bar').style.width = `${pct}%`;
     if ($('#dash-ai-requests')) $('#dash-ai-requests').textContent = `${Number(ai.totalRequests || 0).toLocaleString()} requests · ${pct}% quota used`;
-    if ($('#dash-sb-count')) $('#dash-sb-count').textContent = String(d.sandboxes?.total ?? 0);
-    if ($('#dash-sb-meta')) $('#dash-sb-meta').textContent = `${d.sandboxes?.running ?? 0} running · Click to manage`;
-    if ($('#dash-app-count')) $('#dash-app-count').textContent = String(d.appHosting?.totalServices ?? 0);
-    if ($('#dash-app-meta')) $('#dash-app-meta').textContent = `${d.appHosting?.runningServices ?? 0} running · ${d.appHosting?.projects ?? 0} project(s)`;
-    if ($('#dash-dom-count')) $('#dash-dom-count').textContent = String(d.domains?.count ?? 0);
+    const sbTotal = Math.max(Number(d.sandboxes?.total || 0), (typeof allSandboxes !== 'undefined' ? allSandboxes.length : 0));
+    const sbRun = Math.max(Number(d.sandboxes?.running || 0), (typeof allSandboxes !== 'undefined' ? allSandboxes.filter((s) => String(s.status || s.state || '').toLowerCase() === 'running').length : 0));
+    if ($('#dash-sb-count')) $('#dash-sb-count').textContent = String(sbTotal);
+    if ($('#dash-sb-meta')) $('#dash-sb-meta').textContent = `${sbRun} running · Click to manage`;
+    const appSvc = Math.max(Number(d.appHosting?.totalServices || 0), (typeof paasProjects !== 'undefined' ? paasProjects.reduce((acc, p) => acc + (p.environments || []).reduce((a, e) => a + (e.applications || []).length + (e.compose || []).length + (e.postgres || []).length + (e.redis || []).length, 0), 0) : 0));
+    const appProj = Math.max(Number(d.appHosting?.projects || 0), (typeof paasProjects !== 'undefined' ? paasProjects.length : 0));
+    if ($('#dash-app-count')) $('#dash-app-count').textContent = String(appSvc);
+    if ($('#dash-app-meta')) $('#dash-app-meta').textContent = `${Math.max(Number(d.appHosting?.runningServices || 0), appSvc)} running · ${appProj} project(s)`;
+    const domCount = Math.max(Number(d.domains?.count || 0), (typeof allDomains !== 'undefined' ? allDomains.length : 0));
+    if ($('#dash-dom-count')) $('#dash-dom-count').textContent = String(domCount);
+    const snapCount = Math.max(Number(d.snapshots?.count || 0), (typeof cachedSnapshotsList !== 'undefined' ? cachedSnapshotsList.length : 0));
+    if ($('#dash-snap-count')) $('#dash-snap-count').textContent = String(snapCount);
     if ($('#dash-mail-count')) $('#dash-mail-count').textContent = String(d.email?.mailboxes ?? 0);
     if ($('#dash-mail-meta')) $('#dash-mail-meta').textContent = `${d.email?.mailboxes ?? 0} mailbox(es) · ${d.email?.domains ?? 0} email domain(s)`;
     if ($('#dash-in-tok')) $('#dash-in-tok').textContent = Number(ai.inputTokens || 0).toLocaleString();
     if ($('#dash-out-tok')) $('#dash-out-tok').textContent = Number(ai.outputTokens || 0).toLocaleString();
     if ($('#dash-req-total')) $('#dash-req-total').textContent = Number(ai.totalRequests || 0).toLocaleString();
-    if ($('#dash-keys-active')) $('#dash-keys-active').textContent = String(d.apiKeys?.active ?? 0);
+    if ($('#dash-keys-active')) $('#dash-keys-active').textContent = String(Math.max(Number(d.apiKeys?.active || 0), (typeof allApiKeys !== 'undefined' ? allApiKeys.filter((k) => !k.revoked_at).length : 0)));
+    if ($('#dash-chart-req-total')) $('#dash-chart-req-total').textContent = Number(ai.totalRequests || 0).toLocaleString();
+    if ($('#dash-chart-tok-total')) $('#dash-chart-tok-total').textContent = used.toLocaleString();
+    renderDashboardChart('#dash-chart-requests', '#dash-chart-req-legend', ai.dailySeries || [], 'requests');
+    renderDashboardChart('#dash-chart-tokens', '#dash-chart-tok-legend', ai.dailySeries || [], 'weightedTokens');
 
     const tbody = $('#dash-models-tbody');
     if (tbody) {
@@ -3163,9 +3217,9 @@ function getPlatformPlansList() {
     },
     {
       id: 'ai_models', title: 'AI Models Pass', badge: 'AI Models', price: pr.aiModels ?? 15,
-      specs: '26+ Models · GPU',
+      specs: `${(window.__cachedAiModels?.length || 191)}+ Models · GPU`,
       where: 'Unlocks in: AI Models + Unified API Keys',
-      bullets: ['Unified AI API endpoint for your apps', 'Includes 5,000,000 weighted tokens/month quota', 'Multimodal (Text, Image, Audio, Video & Code)'],
+      bullets: ['Unified AI API endpoint for your apps', `Includes ${Number(platformBillingConfig?.pricing?.aiTokenLimit || 5000000).toLocaleString()} weighted tokens/month quota`, 'Multimodal (Text, Image, Audio, Video & Code)'],
     },
   ];
 }

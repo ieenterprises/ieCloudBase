@@ -2377,6 +2377,27 @@
             <div id="dash-mail-count" style="font-size:20px; font-weight:700; margin:6px 0 4px;">0</div>
             <div id="dash-mail-meta" style="font-size:12px; color:var(--text-secondary);">0 mailboxes · 0 email domains</div>
           </div>
+
+          <div class="dom-card" style="cursor:pointer;" onclick="switchView('snapshots')">
+            <div style="font-size:11.5px; color:var(--text-muted); font-weight:600; text-transform:uppercase;">Snapshots</div>
+            <div id="dash-snap-count" style="font-size:20px; font-weight:700; margin:6px 0 4px;">3</div>
+            <div id="dash-snap-meta" style="font-size:12px; color:var(--text-secondary);">Sandbox images &amp; backups →</div>
+          </div>
+        </div>
+
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:14px; margin-bottom:18px;">
+          <div class="dom-card">
+            <div style="font-size:11.5px; color:var(--text-muted); font-weight:600; text-transform:uppercase;">Total Requests (14 Days)</div>
+            <div id="dash-chart-req-total" style="font-size:22px; font-weight:700; margin:4px 0 10px;">0</div>
+            <div id="dash-chart-requests" style="display:flex; align-items:flex-end; gap:6px; height:140px; padding:10px 6px 4px; border-bottom:1px solid var(--border); background:#f8fafc; border-radius:8px;"></div>
+            <div id="dash-chart-req-legend" style="margin-top:10px; display:flex; flex-wrap:wrap; gap:10px; font-size:11.5px;"></div>
+          </div>
+          <div class="dom-card">
+            <div style="font-size:11.5px; color:var(--text-muted); font-weight:600; text-transform:uppercase;">Weighted Token Usage (14 Days)</div>
+            <div id="dash-chart-tok-total" style="font-size:22px; font-weight:700; margin:4px 0 10px;">0</div>
+            <div id="dash-chart-tokens" style="display:flex; align-items:flex-end; gap:6px; height:140px; padding:10px 6px 4px; border-bottom:1px solid var(--border); background:#f8fafc; border-radius:8px;"></div>
+            <div id="dash-chart-tok-legend" style="margin-top:10px; display:flex; flex-wrap:wrap; gap:10px; font-size:11.5px;"></div>
+          </div>
         </div>
 
         <div class="dom-card" style="margin-bottom:18px;">
@@ -6061,6 +6082,7 @@ YOUR_HOSTNAME</pre>
             <div><label style="font-size:11.5px; font-weight:600;">Email Domain ($)</label><input type="number" step="0.5" class="input" id="bp-email-dom" style="margin-bottom:0;" /></div>
             <div><label style="font-size:11.5px; font-weight:600;">Disk / GB ($)</label><input type="number" step="0.05" class="input" id="bp-disk-gb" style="margin-bottom:0;" /></div>
             <div><label style="font-size:11.5px; font-weight:600;">AI Models ($)</label><input type="number" step="0.5" class="input" id="bp-ai-models" style="margin-bottom:0;" /></div>
+            <div><label style="font-size:11.5px; font-weight:600;">AI Token Quota / Mo</label><input type="number" step="100000" class="input" id="bp-ai-token-limit" style="margin-bottom:0;" /></div>
           </div>
           <button type="button" class="btn btn-primary btn-sm" id="billing-save-pricing-btn">Save Pricing &amp; FX Settings</button>
         </div>
@@ -6109,7 +6131,7 @@ YOUR_HOSTNAME</pre>
           <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:8px;">
             <div>
               <h3 style="margin:0; font-size:15px;">Saved Payment Card (Auto-Renewal &amp; Auto-Top-Up)</h3>
-              <p style="margin:3px 0 0; font-size:12px; color:var(--text-secondary);">Automatically renew expired subscriptions and top up your 3,000,000 token AI quota without interruption (via Paystack).</p>
+              <p style="margin:3px 0 0; font-size:12px; color:var(--text-secondary);">Automatically renew expired subscriptions and top up your monthly AI token quota without interruption (via Paystack).</p>
             </div>
             <button type="button" class="btn btn-primary btn-sm" id="billing-add-card-btn">+ Add / Update Card</button>
           </div>

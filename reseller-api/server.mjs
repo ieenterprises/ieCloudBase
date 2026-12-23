@@ -1837,6 +1837,7 @@ const server = http.createServer(async (req, res) => {
       if (body.usdToNgn !== undefined) state.pricing.usdToNgn = Math.max(100, Number(body.usdToNgn) || 1600);
       if (body.fxBufferPct !== undefined) state.pricing.fxBufferPct = Math.max(0, Math.min(25, Number(body.fxBufferPct) || 0));
       if (body.markupUsd !== undefined) state.pricing.markupUsd = Math.max(0, Number(body.markupUsd) || 5);
+      if (body.aiTokenLimit !== undefined) state.pricing.aiTokenLimit = Math.max(100000, Number(body.aiTokenLimit) || 5000000);
       if (body.settlementCurrency) state.pricing.settlementCurrency = String(body.settlementCurrency).toUpperCase();
       if (body.prices && typeof body.prices === 'object') {
         state.pricing.prices = { ...state.pricing.prices, ...body.prices };
@@ -3922,7 +3923,7 @@ const server = http.createServer(async (req, res) => {
           list = list.filter((m) => ownedList.includes(m.id.toLowerCase()) || ownedList.includes(m.id.toLowerCase().replace(/:latest$/, '')));
         }
         const tokensUsed = Number(state.aiUsage?.[authUser?.id] || 0);
-        const tokenLimit = 5000000;
+        const tokenLimit = Number(state.pricing?.aiTokenLimit || 5000000);
         const hasActivePass = !isNonAdmin || Boolean(
           (state.subscriptions || []).find(
             (s) => s.userId === authUser.id && s.status === 'active' && String(s.plan || '').toLowerCase() === 'ai_models' && Number(s.paidUntil || 0) > Date.now(),
@@ -3949,6 +3950,7 @@ const server = http.createServer(async (req, res) => {
         outputTokens: 0,
         weightedTokens: 0,
         byModel: {},
+        byDate: {},
       });
       det.totalRequests = Number(det.totalRequests || 0) + 1;
       det.inputTokens = Number(det.inputTokens || 0) + Number(rawIn || 0);
@@ -3961,6 +3963,15 @@ const server = http.createServer(async (req, res) => {
       bm.inputTokens += Number(rawIn || 0);
       bm.outputTokens += Number(rawOut || 0);
       bm.weightedTokens += weighted;
+      const dayKey = new Date().toISOString().slice(0, 10);
+      if (!det.byDate) det.byDate = {};
+      const bd = det.byDate[dayKey] || (det.byDate[dayKey] = { requests: 0, weightedTokens: 0, byModel: {} });
+      bd.requests += 1;
+      bd.weightedTokens += weighted;
+      if (!bd.byModel) bd.byModel = {};
+      const bdm = bd.byModel[mKey] || (bd.byModel[mKey] = { requests: 0, weightedTokens: 0 });
+      bdm.requests += 1;
+      bdm.weightedTokens += weighted;
     }
 
     function getAiModelTokenWeight(modelId) {
@@ -3974,7 +3985,7 @@ const server = http.createServer(async (req, res) => {
     async function ensureAiQuotaOrCharge(req, res, authUser, state) {
       if (authUser.role === 'admin') return true;
       const tokensUsed = Number(state.aiUsage?.[authUser.id] || 0);
-      const tokenLimit = 5000000;
+      const tokenLimit = Number(state.pricing?.aiTokenLimit || 5000000);
       const activeAiSub = (state.subscriptions || []).find(
         (s) => s.userId === authUser.id && s.status === 'active' && String(s.plan || '').toLowerCase() === 'ai_models' && Number(s.paidUntil || 0) > Date.now(),
       );
@@ -4613,7 +4624,8 @@ const server = http.createServer(async (req, res) => {
       const hasAiPlan = (state.subscriptions || []).some(
         (s) => s.userId === entry.userId && s.status === 'active' && String(s.plan || '').toLowerCase() === 'ai_models' && Number(s.paidUntil || 0) > Date.now(),
       );
-      if (!hasAiPlan || Number(state.aiUsage?.[entry.userId] || 0) >= 5000000) {
+      const adminTokenLimit = Number(state.pricing?.aiTokenLimit || 5000000);
+      if (!hasAiPlan || Number(state.aiUsage?.[entry.userId] || 0) >= adminTokenLimit) {
         const uRec = (state.users || []).find((u) => u.id === entry.userId);
         const aiUsd = state.pricing.prices.aiModels ?? 15;
         if (uRec?.savedCard?.authorization_code && uRec.savedCard.autoRenew !== false) {
@@ -4760,20 +4772,30 @@ const server = http.createServer(async (req, res) => {
       const domainsCount = (state.domains || []).filter((d) => isAdmin || d.userId === uid).length;
       const activeSubscriptions = (state.subscriptions || []).filter((s) => (isAdmin || s.userId === uid) && s.status === 'active' && Number(s.paidUntil || 0) > Date.now()).length;
 
+      const snapshotsCount = 3 + (state.snapshots || []).filter((s) => isAdmin || s.userId === uid).length;
+      const dailySeries = [];
+      for (let i = 13; i >= 0; i--) {
+        const dt = new Date(Date.now() - i * 86400 * 1000).toISOString().slice(0, 10);
+        const dayObj = det.byDate?.[dt] || { requests: 0, weightedTokens: 0, byModel: {} };
+        dailySeries.push({ date: dt, requests: Number(dayObj.requests || 0), weightedTokens: Number(dayObj.weightedTokens || 0), byModel: dayObj.byModel || {} });
+      }
+
       return sendJson(res, 200, {
         user: { email: authUser.email, role: authUser.role },
         ai: {
           weightedTokens,
-          tokenLimit: 5000000,
+          tokenLimit: Number(state.pricing?.aiTokenLimit || 5000000),
           totalRequests: Number(det.totalRequests || 0),
           inputTokens: Number(det.inputTokens || 0),
           outputTokens: Number(det.outputTokens || 0),
           hasActivePass,
           topModels,
+          dailySeries,
         },
         sandboxes: { total: sandboxesTotal, running: sandboxesRunning },
         appHosting: { projects: appProjects, runningServices: appServicesRunning, totalServices: appServicesTotal },
         domains: { count: domainsCount },
+        snapshots: { count: snapshotsCount },
         email: { domains: emailDomainsCount, mailboxes: mailboxesCount },
         apiKeys: { active: activeKeysCount },
         subscriptions: { active: activeSubscriptions },
