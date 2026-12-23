@@ -5994,6 +5994,32 @@ YOUR_HOSTNAME</pre>
         </div>
 
         <div id="ai-models-tab-pane">
+        <div class="dom-card" style="margin-bottom:14px; padding:12px 14px;">
+          <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:8px;" id="ai-tier-filters">
+            <span style="font-size:11.5px; font-weight:700; color:var(--text-muted); text-transform:uppercase; margin-right:4px;">Tier:</span>
+            <button type="button" class="btn btn-primary btn-sm ai-tier-pill" data-tier="all">All Tiers</button>
+            <button type="button" class="btn btn-secondary btn-sm ai-tier-pill" data-tier="Standard Open Models">Standard Open (1x)</button>
+            <button type="button" class="btn btn-secondary btn-sm ai-tier-pill" data-tier="Coding & Reasoning Models">Coding &amp; Reasoning (3x)</button>
+            <button type="button" class="btn btn-secondary btn-sm ai-tier-pill" data-tier="Frontier Models">Frontier (15x)</button>
+            <button type="button" class="btn btn-secondary btn-sm ai-tier-pill" data-tier="Ultra-Frontier Models">Ultra-Frontier (40x)</button>
+          </div>
+          <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;" id="ai-cap-filters">
+            <span style="font-size:11.5px; font-weight:700; color:var(--text-muted); text-transform:uppercase; margin-right:4px;">Capabilities:</span>
+            <button type="button" class="btn btn-primary btn-sm ai-cap-pill" data-cap="all">View All</button>
+            <button type="button" class="btn btn-secondary btn-sm ai-cap-pill" data-cap="text-generation">text-generation</button>
+            <button type="button" class="btn btn-secondary btn-sm ai-cap-pill" data-cap="multimodal">multimodal</button>
+            <button type="button" class="btn btn-secondary btn-sm ai-cap-pill" data-cap="OCR">OCR</button>
+            <button type="button" class="btn btn-secondary btn-sm ai-cap-pill" data-cap="coding">coding</button>
+            <button type="button" class="btn btn-secondary btn-sm ai-cap-pill" data-cap="reasoning">reasoning</button>
+            <button type="button" class="btn btn-secondary btn-sm ai-cap-pill" data-cap="text-to-image">text-to-image</button>
+            <button type="button" class="btn btn-secondary btn-sm ai-cap-pill" data-cap="text-to-speech">text-to-speech</button>
+            <button type="button" class="btn btn-secondary btn-sm ai-cap-pill" data-cap="text-to-video">text-to-video</button>
+            <button type="button" class="btn btn-secondary btn-sm ai-cap-pill" data-cap="automatic-speech-recognition">automatic-speech-recognition</button>
+            <button type="button" class="btn btn-secondary btn-sm ai-cap-pill" data-cap="embeddings">embeddings</button>
+            <button type="button" class="btn btn-secondary btn-sm ai-cap-pill" data-cap="reranker">reranker</button>
+            <button type="button" class="btn btn-secondary btn-sm ai-cap-pill" data-cap="decision">decision</button>
+          </div>
+        </div>
         <div class="table-card" style="margin-bottom:18px;">
           <div class="table-scroll">
           <table>
@@ -6001,14 +6027,14 @@ YOUR_HOSTNAME</pre>
               <tr>
                 <th>MODEL NAME <span class="count-pill" id="ai-table-count">0</span></th>
                 <th class="admin-only-ui">ENGINE</th>
+                <th>TIER · WEIGHT · EST. TOKENS/REQ</th>
                 <th>CAPABILITIES</th>
                 <th>INPUT / OUTPUT</th>
-                <th>DISK SIZE</th>
                 <th style="text-align:right;">ACTIONS</th>
               </tr>
             </thead>
             <tbody id="ai-models-tbody">
-              <tr><td colspan="5"><div class="empty-box"><p>Loading AI models...</p></div></td></tr>
+              <tr><td colspan="6"><div class="empty-box"><p>Loading AI models...</p></div></td></tr>
             </tbody>
           </table>
           </div>

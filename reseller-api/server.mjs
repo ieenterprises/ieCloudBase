@@ -3805,76 +3805,100 @@ const server = http.createServer(async (req, res) => {
     function enrichAiModel(m) {
       const id = String(m.id || '');
       const low = id.toLowerCase();
-      let capabilities = 'Text · Chat';
+      const tags = [];
       let ioIn = 'Text';
       let ioOut = 'Text';
       let mediaType = 'text';
-      if (low.includes('sdxl-') || low.includes('flux-')) {
-        capabilities = low.includes('realistic') || low.includes('realism')
-          ? 'SDXL Realistic 1.0 · Photorealistic (GPU)'
-          : low.includes('anime')
-            ? 'SDXL Anime Turbo · Stylized 3D/Anime (GPU)'
-            : low.includes('turbo')
-              ? 'Stability AI SDXL Turbo · Fast Image (GPU)'
-              : 'Stability AI SDXL Base 1.0 · Any Ratio (GPU)';
+
+      if (low.includes('sdxl-') || low.includes('flux') || low.includes('p-image') || low.includes('imagen') || low.includes('stable-diffusion')) {
+        tags.push('text-to-image');
         ioIn = 'Text';
         ioOut = 'Image (PNG/JPG)';
         mediaType = 'image';
-      } else if (low.includes('bark-small') || low.includes('edge-tts') || low.includes('neural-tts')) {
-        capabilities = low.includes('edge-tts:ng') || low.includes('african')
-          ? 'Microsoft Edge-TTS · Nigerian English'
-          : low.includes('edge-tts:uk') || low.includes('multilingual')
-            ? 'Microsoft Edge-TTS · British English'
-            : low.includes('male')
-              ? 'Suno Bark Small · Male Neural Speech (GPU)'
-              : 'Suno Bark Small · Neural Speech (GPU)';
+      } else if (low.includes('bark-small') || low.includes('edge-tts') || low.includes('neural-tts') || low.includes('tts') || low.includes('kokoro') || low.includes('orpheus')) {
+        tags.push('text-to-speech');
+        ioIn = 'Text';
+        ioOut = 'Audio (MP3/WAV)';
+        mediaType = 'audio';
+      } else if (low.includes('ltx-video') || low.includes('wan2.') || low.includes('happywan') || low.includes('cogvideox') || low.includes('animatediff') || low.includes('veo') || low.includes('sora')) {
+        tags.push('text-to-video', 'multimodal');
+        ioIn = 'Text · Image';
+        ioOut = 'AI Motion Video (MP4)';
+        mediaType = 'video';
+      } else if (low.includes('musicgen') || low.includes('text-to-music')) {
+        tags.push('text-to-music');
         ioIn = 'Text';
         ioOut = 'Audio (MP3)';
         mediaType = 'audio';
-      } else if (low.includes('ltx-video') || low.includes('wan2.1') || low.includes('wan2.2') || low.includes('cogvideox') || low.includes('animatediff')) {
-        capabilities = low.includes('ltx')
-          ? 'Real AI Video Diffusion · Fast Motion (GPU)'
-          : low.includes('wan2.2')
-            ? 'Alibaba Wan 2.2 TI2V 5B · 720p Cinematic (GPU)'
-            : low.includes('wan')
-              ? 'Alibaba Wan 2.1 Video Diffusion (GPU)'
-              : low.includes('cogvideox:5b')
-                ? 'CogVideoX 5B High-Detail Video Diffusion (GPU)'
-                : low.includes('animatediff')
-                  ? 'AnimateDiff Photorealistic Motion Video (GPU)'
-                  : 'CogVideoX 2B Video Diffusion (GPU)';
-        ioIn = 'Text';
-        ioOut = 'AI Motion Video (MP4)';
-        mediaType = 'video';
-      } else if (low.includes('gemma4')) {
-        capabilities = 'Text · Image · Audio · Video · Code · Agents';
-        ioIn = 'Text · Image · Audio · Video · Code';
-        ioOut = 'Text · Code';
-      } else if (low.includes('abliterated')) {
-        capabilities = 'Uncensored Reasoning · Creative & Prompt Director · Agents';
-        ioIn = 'Text · Code';
-        ioOut = 'Text · Code';
-      } else if (low.includes('qwen3') || low.includes('qwen2.5-coder') || low.includes('coder')) {
-        capabilities = 'Code · Game Logic · Motion Director · Agents';
-        ioIn = 'Text · Code';
-        ioOut = 'Code · Text';
-      } else if (low.includes('glm4')) {
-        capabilities = 'Storytelling · Reasoning · Multilingual · Agents';
-        ioIn = 'Text · Code';
-        ioOut = 'Text · Code';
-      } else if (low.includes('embed') || low.includes('minilm') || low.includes('bge-m3')) {
-        capabilities = 'Vector Embeddings · RAG Semantic Search';
+      } else if (low.includes('whisper') || low.includes('voxtral') || low.includes('asr') || low.includes('diarization') || low.includes('parakeet')) {
+        tags.push('automatic-speech-recognition');
+        ioIn = 'Audio';
+        ioOut = 'Text (Transcript)';
+        mediaType = 'audio';
+      } else if (low.includes('rerank')) {
+        tags.push('reranker');
+        ioIn = 'Query + Documents';
+        ioOut = 'Relevance Scores';
+      } else if (low.includes('embed') || low.includes('minilm') || low.includes('bge-') || low.includes('e5-') || low.includes('gte-') || low.includes('mpnet') || low.includes('text2vec')) {
+        tags.push('embeddings');
         ioIn = 'Text';
         ioOut = 'Vector Embeddings';
-      } else if (low.includes('llama') || low.includes('deepseek')) {
-        capabilities = 'Chat · Reasoning · Tools';
-        ioIn = 'Text';
-        ioOut = 'Text · Reasoning';
+      } else if (low.includes('clip') || low.includes('siglip')) {
+        tags.push('zero-shot-image-classification', 'multimodal');
+        ioIn = 'Image + Labels';
+        ioOut = 'Classifications';
+      } else if (low.includes('world')) {
+        tags.push('world-model', 'multimodal');
+        ioIn = 'Text · Image';
+        ioOut = 'World Simulation';
+      } else {
+        tags.push('text-generation');
+        if (low.includes('decision')) tags.push('decision');
+        if (low.includes('ocr')) tags.push('OCR');
+        if (low.includes('-vl') || low.includes('vision') || low.includes('gemma-4') || low.includes('gemma4') || low.includes('gemini-') || low.includes('llama-4') || low.includes('claude-') || low.includes('kimi-k3')) {
+          tags.push('multimodal');
+          if (!tags.includes('OCR')) tags.push('OCR');
+          ioIn = 'Text · Image · Docs';
+        }
+        if (low.includes('coder') || low.includes('codestral') || low.includes('devstral') || low.includes('starcoder')) {
+          tags.push('coding');
+          ioIn = ioIn === 'Text' ? 'Text · Code' : ioIn;
+          ioOut = 'Code · Text';
+        }
+        if (low.includes('-r1') || low.includes('thinking') || low.includes('reason') || low.includes('opus') || low.includes('sonnet') || low.includes('-pro') || low.includes('-max') || low.includes('ultra') || low.includes('abliterated')) {
+          tags.push('reasoning');
+          ioOut = ioOut === 'Text' ? 'Text · Reasoning' : ioOut;
+        }
       }
+
+      const weight = getAiModelTokenWeight(id);
+      let tier = 'Standard Open Models';
+      let estTokensPerReq = '~1k–2k weighted/req';
+      if (weight >= 40) {
+        tier = 'Ultra-Frontier Models';
+        estTokensPerReq = '~40k–80k weighted/req';
+      } else if (weight >= 15) {
+        tier = 'Frontier Models';
+        estTokensPerReq = '~15k–30k weighted/req';
+      } else if (weight >= 3) {
+        tier = 'Coding & Reasoning Models';
+        estTokensPerReq = '~3k–6k weighted/req';
+      } else if (mediaType === 'video') {
+        estTokensPerReq = '~25k weighted/req';
+      } else if (mediaType === 'audio') {
+        estTokensPerReq = '~3k weighted/req';
+      } else if (mediaType === 'image') {
+        estTokensPerReq = '~2.5k weighted/req';
+      }
+
       return {
         id,
-        engine: m.owned_by === 'colibri' ? 'Colibrì (MoE NVMe)' : 'Ollama',
-        capabilities,
+        engine: 'ieCloudbase',
+        tier,
+        weight,
+        estTokensPerReq,
+        tags,
+        capabilities: tags.join(' · '),
         ioIn,
         ioOut,
         ioDirection: `In: ${ioIn} → Out: ${ioOut}`,

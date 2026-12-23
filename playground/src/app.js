@@ -2681,6 +2681,94 @@ window.switchView = switchView;
 window.setPlaygroundMode = setPlaygroundMode;
 $('#dash-refresh-btn')?.addEventListener('click', loadDashboardView);
 
+const AI_TIER_ORDER = [
+  'Standard Open Models',
+  'Coding & Reasoning Models',
+  'Frontier Models',
+  'Ultra-Frontier Models',
+];
+let activeAiTierFilter = 'all';
+let activeAiCapFilter = 'all';
+
+function renderAiModelsTable(models) {
+  const tbody = $('#ai-models-tbody');
+  const sel = $('#ai-test-model-select');
+  if (!tbody) return;
+  const filtered = (models || []).filter((m) => {
+    if (activeAiTierFilter !== 'all' && m.tier !== activeAiTierFilter) return false;
+    if (activeAiCapFilter !== 'all' && !(Array.isArray(m.tags) && m.tags.includes(activeAiCapFilter))) return false;
+    return true;
+  });
+  if ($('#ai-table-count')) $('#ai-table-count').textContent = String(filtered.length);
+  if ($('#ai-footer-count')) $('#ai-footer-count').textContent = `${filtered.length} of ${(models || []).length} model(s)`;
+  if (!filtered.length) {
+    tbody.innerHTML = `<tr><td colspan="6"><div class="empty-box"><p>No models match the selected tier/capability filter.</p></div></td></tr>`;
+    return;
+  }
+  const tierColor = (w) => (w >= 40 ? '#b91c1c;background:#fee2e2;' : w >= 15 ? '#7c3aed;background:#ede9fe;' : w >= 3 ? '#0369a1;background:#e0f2fe;' : '#047857;background:#d1fae5;');
+  tbody.innerHTML = filtered.map((m) => {
+    const w = Number(m.weight || 1);
+    const caps = (Array.isArray(m.tags) && m.tags.length ? m.tags : String(m.capabilities || 'text-generation').split('·').map((s) => s.trim()))
+      .map((t) => `<span style="display:inline-block; padding:2px 7px; border-radius:999px; background:#f1f5f9; border:1px solid var(--border); font-size:11px; color:#334155; margin:2px 3px 2px 0;">${escapeHtml(t)}</span>`)
+      .join('');
+    return `
+      <tr>
+        <td><code style="font-weight:700; font-size:13px;">${escapeHtml(m.id)}</code></td>
+        <td class="admin-only-ui"><span class="badge badge-running">${escapeHtml(m.engine || 'ieCloudbase')}</span></td>
+        <td style="font-size:11.5px; line-height:1.45; min-width:190px; white-space:normal;">
+          <div><span style="display:inline-block; padding:2px 8px; border-radius:999px; font-weight:700; font-size:11px; color:${tierColor(w)}">${escapeHtml(m.tier || 'Standard Open Models')} (${w}x)</span></div>
+          <div style="color:var(--text-muted); margin-top:3px;">${escapeHtml(m.estTokensPerReq || '~1k–2k weighted/req')}</div>
+        </td>
+        <td style="font-size:12px; min-width:210px; white-space:normal;">${caps}</td>
+        <td style="font-size:11.5px; line-height:1.45; min-width:180px; white-space:normal;">
+          <div><span style="color:var(--text-muted); font-weight:600;">In:</span> <span style="color:#0f172a;">${escapeHtml(m.ioIn || 'Text')}</span></div>
+          <div><span style="color:var(--text-muted); font-weight:600;">Out:</span> <span style="color:#047857; font-weight:600;">${escapeHtml(m.ioOut || 'Text')}</span></div>
+        </td>
+        <td style="text-align:right; white-space:nowrap;">
+          <button type="button" class="btn btn-secondary btn-sm ai-copy-model-btn" data-model="${escapeHtml(m.id)}">Copy ID</button>
+          <button type="button" class="btn btn-primary btn-sm ai-use-model-btn" data-model="${escapeHtml(m.id)}" style="margin-left:6px;">Test</button>
+        </td>
+      </tr>
+    `;
+  }).join('');
+
+  tbody.querySelectorAll('.ai-copy-model-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(btn.dataset.model); } catch {}
+      setStatus(`Copied model ID: ${btn.dataset.model}`, 'connected');
+    });
+  });
+  tbody.querySelectorAll('.ai-use-model-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      switchView('playground');
+      setPlaygroundMode('ai');
+      if (sel) sel.value = btn.dataset.model;
+      updateAiGenOptionsVisibility();
+      $('#ai-test-prompt-inp')?.focus();
+    });
+  });
+}
+
+document.querySelectorAll('.ai-tier-pill').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    activeAiTierFilter = btn.dataset.tier || 'all';
+    document.querySelectorAll('.ai-tier-pill').forEach((b) => {
+      b.className = b === btn ? 'btn btn-primary btn-sm ai-tier-pill' : 'btn btn-secondary btn-sm ai-tier-pill';
+    });
+    renderAiModelsTable(window.__cachedAiModels || []);
+  });
+});
+
+document.querySelectorAll('.ai-cap-pill').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    activeAiCapFilter = btn.dataset.cap || 'all';
+    document.querySelectorAll('.ai-cap-pill').forEach((b) => {
+      b.className = b === btn ? 'btn btn-primary btn-sm ai-cap-pill' : 'btn btn-secondary btn-sm ai-cap-pill';
+    });
+    renderAiModelsTable(window.__cachedAiModels || []);
+  });
+});
+
 async function loadAiModelsView() {
   const tbody = $('#ai-models-tbody');
   const sel = $('#ai-test-model-select');
@@ -2713,47 +2801,18 @@ async function loadAiModelsView() {
 
     if (sel && models.length > 0) {
       const prev = sel.value;
-      sel.innerHTML = models.map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.id)}</option>`).join('');
+      sel.innerHTML = AI_TIER_ORDER.map((tierName) => {
+        const groupModels = models.filter((m) => (m.tier || 'Standard Open Models') === tierName);
+        if (!groupModels.length) return '';
+        const sample = groupModels[0];
+        return `<optgroup label="${escapeHtml(tierName)} (${sample.weight || 1}x · ${escapeHtml(sample.estTokensPerReq || '~1k–2k weighted/req')})">${groupModels.map((m) => {
+          const capHint = Array.isArray(m.tags) && m.tags.length ? m.tags.slice(0, 2).join(', ') : (m.capabilities || 'text');
+          return `<option value="${escapeHtml(m.id)}">${escapeHtml(m.id)} [${m.weight || 1}x · ${escapeHtml(capHint)}]</option>`;
+        }).join('')}</optgroup>`;
+      }).join('');
       if (prev && models.some((m) => m.id === prev)) sel.value = prev;
     }
-    if (tbody) {
-      if (!models.length) {
-        tbody.innerHTML = `<tr><td colspan="6"><div class="empty-box"><p>No AI models in your workspace yet. Pull an AI model above to add it.</p></div></td></tr>`;
-        return;
-      }
-      tbody.innerHTML = models.map((m) => `
-        <tr>
-          <td><code style="font-weight:700; font-size:13px;">${escapeHtml(m.id)}</code></td>
-          <td class="admin-only-ui"><span class="badge badge-running">${escapeHtml(m.engine)}</span></td>
-          <td style="font-size:12.5px; color:var(--text-secondary);">${escapeHtml(m.capabilities)}</td>
-          <td style="font-size:11.5px; line-height:1.45; min-width:210px; white-space:normal;">
-            <div><span style="color:var(--text-muted); font-weight:600;">In:</span> <span style="color:#0f172a;">${escapeHtml(m.ioIn || 'Text')}</span></div>
-            <div><span style="color:var(--text-muted); font-weight:600;">Out:</span> <span style="color:#047857; font-weight:600;">${escapeHtml(m.ioOut || 'Text')}</span></div>
-          </td>
-          <td style="font-size:12.5px; color:var(--text-muted);">${formatBytesHuman(m.sizeBytes)}</td>
-          <td style="text-align:right; white-space:nowrap;">
-            <button type="button" class="btn btn-secondary btn-sm ai-copy-model-btn" data-model="${escapeHtml(m.id)}">Copy ID</button>
-            <button type="button" class="btn btn-primary btn-sm ai-use-model-btn" data-model="${escapeHtml(m.id)}" style="margin-left:6px;">Test</button>
-          </td>
-        </tr>
-      `).join('');
-
-      tbody.querySelectorAll('.ai-copy-model-btn').forEach((btn) => {
-        btn.addEventListener('click', async () => {
-          try { await navigator.clipboard.writeText(btn.dataset.model); } catch {}
-          setStatus(`Copied model ID: ${btn.dataset.model}`, 'connected');
-        });
-      });
-      tbody.querySelectorAll('.ai-use-model-btn').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          switchView('playground');
-          setPlaygroundMode('ai');
-          if (sel) sel.value = btn.dataset.model;
-          updateAiGenOptionsVisibility();
-          $('#ai-test-prompt-inp')?.focus();
-        });
-      });
-    }
+    renderAiModelsTable(models);
     updateAiGenOptionsVisibility();
   } catch (e) {
     if ($('#ai-gw-badge')) { $('#ai-gw-badge').textContent = 'Offline'; $('#ai-gw-badge').className = 'badge badge-stopped'; }
