@@ -3879,16 +3879,10 @@ const server = http.createServer(async (req, res) => {
         estTokensPerReq = '~40k–80k weighted/req';
       } else if (weight >= 15) {
         tier = 'Frontier Models';
-        estTokensPerReq = '~15k–30k weighted/req';
+        estTokensPerReq = mediaType === 'video' ? '~15k–25k weighted/req' : '~15k–30k weighted/req';
       } else if (weight >= 3) {
         tier = 'Coding & Reasoning Models';
-        estTokensPerReq = '~3k–6k weighted/req';
-      } else if (mediaType === 'video') {
-        estTokensPerReq = '~25k weighted/req';
-      } else if (mediaType === 'audio') {
-        estTokensPerReq = '~3k weighted/req';
-      } else if (mediaType === 'image') {
-        estTokensPerReq = '~2.5k weighted/req';
+        estTokensPerReq = mediaType === 'image' ? '~3k weighted/req' : (mediaType === 'audio' ? '~3k weighted/req' : '~3k–6k weighted/req');
       }
 
       return {
@@ -4000,9 +3994,9 @@ const server = http.createServer(async (req, res) => {
 
     function getAiModelTokenWeight(modelId) {
       const m = String(modelId || '').toLowerCase();
-      if (/claude-opus|claude-fable|kimi-k3(?!\.\d)/.test(m)) return 40;
-      if (/claude-sonnet|claude-haiku|gemini-3|gemini-2\.5|qwen4-max|qwen3\.8-max|qwen3\.7-max|kimi-k2\.6|glm-5\.3(?!-flash)/.test(m)) return 15;
-      if (/deepseek-r1|deepseek-v4-pro|qwen3-coder-480b|qwen3\.5-397b|qwen3\.8-27b|qwen3\.6-27b|qwen3\.5-27b|glm-5\.2|glm-4\.7|glm-4\.6|nemotron-3-ultra/.test(m)) return 3;
+      if (/claude-opus|claude-fable|kimi-k3(?!\.\d)|\bveo\b|veo-|\bsora\b/.test(m)) return 40;
+      if (/claude-sonnet|claude-haiku|gemini-3|gemini-2\.5|qwen4-max|qwen3\.8-max|qwen3\.7-max|kimi-k2\.6|glm-5\.3(?!-flash)|wan2\.|happywan|ltx-video|cogvideox|animatediff|flux-2-max|world/.test(m)) return 15;
+      if (/deepseek-r1|deepseek-v4-pro|qwen3-coder-480b|qwen3\.5-397b|qwen3\.8-27b|qwen3\.6-27b|qwen3\.5-27b|glm-5\.2|glm-4\.7|glm-4\.6|nemotron-3-ultra|flux|sdxl-|p-image|imagen|stable-diffusion|bark-small|qwen3-tts|kokoro|orpheus|musicgen/.test(m)) return 3;
       return 1;
     }
 
