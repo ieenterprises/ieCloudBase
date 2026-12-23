@@ -2508,7 +2508,7 @@ async function loadAiModelsView() {
 
     const usage = data.aiUsage || {};
     const used = Number(usage.tokensUsed || 0);
-    const limit = Number(usage.tokenLimit || 3000000);
+    const limit = Number(usage.tokenLimit || 5000000);
     const pct = Math.min(100, Math.round((used / Math.max(1, limit)) * 100));
     if ($('#ai-usage-bar')) $('#ai-usage-bar').style.width = `${pct}%`;
     if ($('#ai-usage-summary')) {
@@ -2519,7 +2519,7 @@ async function loadAiModelsView() {
     if ($('#ai-usage-meta')) {
       $('#ai-usage-meta').textContent = usage.isAdmin
         ? 'Admin workspace · Unmetered API & Playground token access'
-        : (usage.hasActivePass ? 'AI Models Pass active · 3,000,000 tokens/month included' : 'Activate AI Models Pass or run prompts in Playground to track usage');
+        : (usage.hasActivePass ? 'AI Models Pass active · 5,000,000 weighted tokens/month included' : 'Activate AI Models Pass or run prompts in Playground to track usage');
     }
 
     if (sel && models.length > 0) {
@@ -3114,7 +3114,7 @@ function getPlatformPlansList() {
       id: 'ai_models', title: 'AI Models Pass', badge: 'AI Models', price: pr.aiModels ?? 15,
       specs: '26+ Models · GPU',
       where: 'Unlocks in: AI Models + Unified API Keys',
-      bullets: ['Unified AI API endpoint for your apps', 'Includes 3,000,000 tokens/month usage quota', 'Multimodal (Text, Image, Audio, Video & Code)'],
+      bullets: ['Unified AI API endpoint for your apps', 'Includes 5,000,000 weighted tokens/month quota', 'Multimodal (Text, Image, Audio, Video & Code)'],
     },
   ];
 }

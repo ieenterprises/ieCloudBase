@@ -3922,7 +3922,7 @@ const server = http.createServer(async (req, res) => {
           list = list.filter((m) => ownedList.includes(m.id.toLowerCase()) || ownedList.includes(m.id.toLowerCase().replace(/:latest$/, '')));
         }
         const tokensUsed = Number(state.aiUsage?.[authUser?.id] || 0);
-        const tokenLimit = 3000000;
+        const tokenLimit = 5000000;
         const hasActivePass = !isNonAdmin || Boolean(
           (state.subscriptions || []).find(
             (s) => s.userId === authUser.id && s.status === 'active' && String(s.plan || '').toLowerCase() === 'ai_models' && Number(s.paidUntil || 0) > Date.now(),
@@ -3938,10 +3938,18 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
+    function getAiModelTokenWeight(modelId) {
+      const m = String(modelId || '').toLowerCase();
+      if (/claude-opus|claude-fable|kimi-k3(?!\.\d)/.test(m)) return 40;
+      if (/claude-sonnet|claude-haiku|gemini-3|gemini-2\.5|qwen4-max|qwen3\.8-max|qwen3\.7-max|kimi-k2\.6|glm-5\.3(?!-flash)/.test(m)) return 15;
+      if (/deepseek-r1|deepseek-v4-pro|qwen3-coder-480b|qwen3\.5-397b|qwen3\.8-27b|qwen3\.6-27b|qwen3\.5-27b|glm-5\.2|glm-4\.7|glm-4\.6|nemotron-3-ultra/.test(m)) return 3;
+      return 1;
+    }
+
     async function ensureAiQuotaOrCharge(req, res, authUser, state) {
       if (authUser.role === 'admin') return true;
       const tokensUsed = Number(state.aiUsage?.[authUser.id] || 0);
-      const tokenLimit = 3000000;
+      const tokenLimit = 5000000;
       const activeAiSub = (state.subscriptions || []).find(
         (s) => s.userId === authUser.id && s.status === 'active' && String(s.plan || '').toLowerCase() === 'ai_models' && Number(s.paidUntil || 0) > Date.now(),
       );
@@ -3949,7 +3957,7 @@ const server = http.createServer(async (req, res) => {
       const aiUsd = state.pricing.prices.aiModels ?? 15;
       const userRec = (state.users || []).find((u) => u.id === authUser.id);
       if (userRec?.savedCard?.authorization_code && userRec.savedCard.autoRenew !== false) {
-        const autoRes = await chargeSavedCard(state, userRec, aiUsd, 'ai_models', 'AI Models & Agents Auto-Top-Up (3M tokens)');
+        const autoRes = await chargeSavedCard(state, userRec, aiUsd, 'ai_models', 'AI Models Auto-Top-Up (5M weighted tokens)');
         if (autoRes.ok) {
           if (!state.aiUsage) state.aiUsage = {};
           state.aiUsage[authUser.id] = 0;
@@ -4027,7 +4035,8 @@ const server = http.createServer(async (req, res) => {
           }
         } catch {}
         res.end();
-        const tokens = reportedTokens > 0 ? reportedTokens : Math.max(10, Math.round(streamedChars / 16));
+        const rawTokens = reportedTokens > 0 ? reportedTokens : Math.max(10, Math.round(streamedChars / 16));
+        const tokens = rawTokens * getAiModelTokenWeight(reqModel);
         if (authUser.id) {
           const fresh = await loadPlatformState();
           if (!fresh.aiUsage) fresh.aiUsage = {};
@@ -4039,7 +4048,8 @@ const server = http.createServer(async (req, res) => {
       const txt = await r.text();
       try {
         const parsed = JSON.parse(txt);
-        const tokens = Number(parsed?.usage?.total_tokens || 0);
+        const rawTokens = Number(parsed?.usage?.total_tokens || 0);
+        const tokens = rawTokens * getAiModelTokenWeight(reqModel);
         if (tokens > 0 && authUser.id) {
           const fresh = await loadPlatformState();
           if (!fresh.aiUsage) fresh.aiUsage = {};
@@ -4578,11 +4588,11 @@ const server = http.createServer(async (req, res) => {
       const hasAiPlan = (state.subscriptions || []).some(
         (s) => s.userId === entry.userId && s.status === 'active' && String(s.plan || '').toLowerCase() === 'ai_models' && Number(s.paidUntil || 0) > Date.now(),
       );
-      if (!hasAiPlan || Number(state.aiUsage?.[entry.userId] || 0) >= 3000000) {
+      if (!hasAiPlan || Number(state.aiUsage?.[entry.userId] || 0) >= 5000000) {
         const uRec = (state.users || []).find((u) => u.id === entry.userId);
         const aiUsd = state.pricing.prices.aiModels ?? 15;
         if (uRec?.savedCard?.authorization_code && uRec.savedCard.autoRenew !== false) {
-          const autoRes = await chargeSavedCard(state, uRec, aiUsd, 'ai_models', 'AI Models & Agents API Auto-Top-Up (3M tokens)');
+          const autoRes = await chargeSavedCard(state, uRec, aiUsd, 'ai_models', 'AI Models API Auto-Top-Up (5M weighted tokens)');
           if (autoRes.ok) {
             if (!state.aiUsage) state.aiUsage = {};
             state.aiUsage[entry.userId] = 0;
@@ -4607,10 +4617,32 @@ const server = http.createServer(async (req, res) => {
           allowed: false,
           error: !hasAiPlan
             ? 'Active AI Models Pass required. Subscribe in ieCloudbase Billing & Account.'
-            : 'Monthly 3,000,000 token quota reached. Renew AI Models Pass in ieCloudbase Billing & Account.',
+            : 'Monthly 5,000,000 weighted token quota reached. Renew AI Models Pass in ieCloudbase Billing & Account.',
         });
       }
       return sendJson(res, 200, { allowed: true, role: 'user', email: entry.email });
+    }
+
+    if (req.method === 'POST' && pathname === '/ai/record-usage') {
+      const sec = String(req.headers['x-gateway-secret'] || '');
+      if (sec !== AI_GATEWAY_KEY) return sendJson(res, 403, { error: 'Forbidden' });
+      const body = await readBody(req);
+      const rawKey = String(body.key || '').trim();
+      const model = String(body.model || '').trim();
+      const rawTokens = Math.max(0, Number(body.tokens || 0));
+      if (!rawKey || !rawTokens) return sendJson(res, 200, { ok: true, recorded: 0 });
+      const kh = crypto.createHash('sha256').update(rawKey).digest('hex');
+      const state = await loadPlatformState();
+      const entry = (state.resources?.unifiedKeys || {})[kh];
+      if (entry?.userId && entry.userId !== '__admin__' && entry.role !== 'admin') {
+        const weight = getAiModelTokenWeight(model);
+        const weighted = Math.round(rawTokens * weight);
+        if (!state.aiUsage) state.aiUsage = {};
+        state.aiUsage[entry.userId] = Number(state.aiUsage[entry.userId] || 0) + weighted;
+        await savePlatformState(state);
+        return sendJson(res, 200, { ok: true, recorded: weighted, weight });
+      }
+      return sendJson(res, 200, { ok: true, recorded: 0 });
     }
 
     // --- Sandbox Snapshots & Images ---
