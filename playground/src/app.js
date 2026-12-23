@@ -2607,7 +2607,7 @@ function updateAiGenOptionsVisibility() {
   const dur = $('#ai-duration-select');
   const voiceSel = $('#ai-voice-select');
   const isImage = model.includes('sdxl-') || model.includes('flux-');
-  const isVideo = model.includes('ltx-video') || model.includes('wan2.1') || model.includes('cogvideox') || model.includes('animatediff');
+  const isVideo = model.includes('ltx-video') || model.includes('wan2.1') || model.includes('wan2.2') || model.includes('cogvideox') || model.includes('animatediff');
   const isAudio = model.includes('bark-small') || model.includes('edge-tts') || model.includes('neural-tts');
   if (wrap) wrap.style.display = (isImage || isVideo || isAudio) ? 'flex' : 'none';
   if (aspect) aspect.style.display = (isImage || isVideo) ? 'inline-block' : 'none';
@@ -2747,7 +2747,7 @@ $('#ai-test-send-btn')?.addEventListener('click', async () => {
 
   const low = model.toLowerCase();
   const isAgentRun = (window.__cachedAiAgentIds && window.__cachedAiAgentIds.has(low)) || low.endsWith(':agent');
-  const isMediaGen = low.includes('sdxl-') || low.includes('flux-') || low.includes('bark-small') || low.includes('edge-tts') || low.includes('neural-tts') || low.includes('ltx-video') || low.includes('wan2.1') || low.includes('cogvideox') || low.includes('animatediff');
+  const isMediaGen = low.includes('sdxl-') || low.includes('flux-') || low.includes('bark-small') || low.includes('edge-tts') || low.includes('neural-tts') || low.includes('ltx-video') || low.includes('wan2.1') || low.includes('wan2.2') || low.includes('cogvideox') || low.includes('animatediff');
 
   let chatTimer = null;
   try {
@@ -2759,10 +2759,21 @@ $('#ai-test-send-btn')?.addEventListener('click', async () => {
         if (out) out.textContent = `Running ${model} on Modal GPU... ${agElapsed}s`;
       }, 1000);
       try {
-        const res = await resellerFetch('/ai/agent/run', {
+        let res = await resellerFetch('/ai/agent/run', {
           method: 'POST',
           body: JSON.stringify({ agentId: model, prompt }),
         });
+        if (res.jobId && res.status === 'running') {
+          let latestProg = res.progress || 'Starting multi-shot realistic video agent...';
+          if (out) out.textContent = `${latestProg} (${agElapsed}s)`;
+          while (res.status === 'running') {
+            await new Promise((r) => setTimeout(r, 3500));
+            res = await resellerFetch(`/ai/agent/job/${encodeURIComponent(res.jobId)}`);
+            if (res.progress) latestProg = res.progress;
+            if (res.status === 'running' && out) out.textContent = `${latestProg} (${agElapsed}s)`;
+            if (res.status === 'error') throw new Error(res.error || latestProg || 'Video agent job failed');
+          }
+        }
         if (res.stepsText && thinkDetails && thinkOut) {
           thinkDetails.style.display = 'block';
           thinkDetails.open = false;

@@ -785,14 +785,30 @@ function verifyPlatformPassword(password, stored) {
 }
 
 async function getAuthUser(req) {
-  const token = String(req.headers['x-auth-token'] || '').trim();
-  if (!token) return null;
   const state = await loadPlatformState();
-  const sess = state.sessions?.[token];
-  if (!sess || (sess.expiresAt && Date.now() > sess.expiresAt)) return null;
-  const user = state.users.find((u) => u.id === sess.userId);
-  if (!user || user.suspended) return null;
-  return user;
+  const sessToken = String(req.headers['x-auth-token'] || '').trim();
+  if (sessToken) {
+    const sess = state.sessions?.[sessToken];
+    if (sess && (!sess.expiresAt || Date.now() <= sess.expiresAt)) {
+      const user = state.users.find((u) => u.id === sess.userId);
+      if (user && !user.suspended) return user;
+    }
+  }
+  const authHdr = String(req.headers['authorization'] || '').trim();
+  const bearer = authHdr.toLowerCase().startsWith('bearer ') ? authHdr.slice(7).trim() : '';
+  const apiKey = bearer || String(req.headers['x-api-key'] || '').trim();
+  if (apiKey && apiKey.startsWith('sbk_')) {
+    const kh = crypto.createHash('sha256').update(apiKey).digest('hex');
+    const entry = (state.resources?.unifiedKeys || {})[kh];
+    if (entry) {
+      const user = state.users.find((u) => u.id === entry.userId);
+      if (user && !user.suspended) return user;
+      if (entry.role === 'admin' || entry.userId === '__admin__') {
+        return { id: entry.userId || '__admin__', email: entry.email || ADMIN_EMAIL, role: 'admin' };
+      }
+    }
+  }
+  return null;
 }
 
 async function requirePaidOrAdmin(req, res, { action, amountUsd, deferConsume = false }) {
@@ -3760,22 +3776,28 @@ const server = http.createServer(async (req, res) => {
         ioIn = 'Text';
         ioOut = 'Audio (MP3)';
         mediaType = 'audio';
-      } else if (low.includes('ltx-video') || low.includes('wan2.1') || low.includes('cogvideox') || low.includes('animatediff')) {
+      } else if (low.includes('ltx-video') || low.includes('wan2.1') || low.includes('wan2.2') || low.includes('cogvideox') || low.includes('animatediff')) {
         capabilities = low.includes('ltx')
           ? 'Real AI Video Diffusion · Fast Motion (GPU)'
-          : low.includes('wan')
-            ? 'Alibaba Wan 2.1 Video Diffusion (GPU)'
-            : low.includes('cogvideox:5b')
-              ? 'CogVideoX 5B High-Detail Video Diffusion (GPU)'
-              : low.includes('animatediff')
-                ? 'AnimateDiff Photorealistic Motion Video (GPU)'
-                : 'CogVideoX 2B Video Diffusion (GPU)';
+          : low.includes('wan2.2')
+            ? 'Alibaba Wan 2.2 TI2V 5B · 720p Cinematic (GPU)'
+            : low.includes('wan')
+              ? 'Alibaba Wan 2.1 Video Diffusion (GPU)'
+              : low.includes('cogvideox:5b')
+                ? 'CogVideoX 5B High-Detail Video Diffusion (GPU)'
+                : low.includes('animatediff')
+                  ? 'AnimateDiff Photorealistic Motion Video (GPU)'
+                  : 'CogVideoX 2B Video Diffusion (GPU)';
         ioIn = 'Text';
         ioOut = 'AI Motion Video (MP4)';
         mediaType = 'video';
       } else if (low.includes('gemma4')) {
         capabilities = 'Text · Image · Audio · Video · Code · Agents';
         ioIn = 'Text · Image · Audio · Video · Code';
+        ioOut = 'Text · Code';
+      } else if (low.includes('abliterated')) {
+        capabilities = 'Uncensored Reasoning · Creative & Prompt Director · Agents';
+        ioIn = 'Text · Code';
         ioOut = 'Text · Code';
       } else if (low.includes('qwen3') || low.includes('qwen2.5-coder') || low.includes('coder')) {
         capabilities = 'Code · Game Logic · Motion Director · Agents';
@@ -3990,7 +4012,7 @@ const server = http.createServer(async (req, res) => {
       const txt = await r.text();
       if (r.ok && authUser.id) {
         const mLow = String(body.model || '').toLowerCase();
-        const isVid = mLow.includes('ltx-video') || mLow.includes('wan2.1') || mLow.includes('cogvideox') || mLow.includes('animatediff');
+        const isVid = mLow.includes('ltx-video') || mLow.includes('wan2.1') || mLow.includes('wan2.2') || mLow.includes('cogvideox') || mLow.includes('animatediff');
         const isAud = mLow.includes('bark-small') || mLow.includes('edge-tts') || mLow.includes('neural-tts');
         const mediaTokenCost = isVid ? 25000 : (isAud ? 3000 : 2500);
         const fresh = await loadPlatformState();
@@ -4161,6 +4183,52 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { agents: AI_AGENTS });
     }
 
+    const billedAgentJobs = globalThis.__billedAgentJobs || (globalThis.__billedAgentJobs = new Set());
+    const agentJobMatch = pathname.match(/^\/ai\/agent\/job\/([^/]+)$/);
+    if (req.method === 'GET' && agentJobMatch) {
+      const authUser = await getAuthUser(req);
+      if (!authUser) return sendJson(res, 401, { error: 'Sign in required' });
+      const jobId = decodeURIComponent(agentJobMatch[1]);
+      const jr = await fetch(`${AI_GATEWAY_BASE}/v1/agent/job/${encodeURIComponent(jobId)}`, {
+        headers: { Authorization: `Bearer ${AI_GATEWAY_KEY}` },
+        signal: AbortSignal.timeout(30000),
+      });
+      const jdata = await jr.json().catch(() => ({ status: 'error', error: 'Invalid job response' }));
+      if (!jr.ok) return sendJson(jr.status, jdata);
+      if (jdata.status === 'done' && jdata.result) {
+        const r = jdata.result;
+        const agent = AI_AGENTS.find((a) => a.id === r.agent) || AI_AGENTS[0];
+        const tokens = Math.max(200, Number(r.tokens || 350));
+        if (authUser.id && !billedAgentJobs.has(jobId)) {
+          billedAgentJobs.add(jobId);
+          const fresh = await loadPlatformState();
+          if (!fresh.aiUsage) fresh.aiUsage = {};
+          fresh.aiUsage[authUser.id] = Number(fresh.aiUsage[authUser.id] || 0) + tokens;
+          await savePlatformState(fresh);
+        }
+        const usedBackbone = r.model || agent.baseModel;
+        const stepsText = [
+          `[Agent] ${agent.name} (${agent.id})`,
+          `[Auto-Router] Selected ${usedBackbone}`,
+          `[Step 1] Goal decomposed & cinematic shot list planned`,
+          `[Step 2] Rendered ${r.media?.shots || 1} GPU shot(s) + voiceover via ${usedBackbone}`,
+          r.media ? `[Step 3] Stitched ${r.media.type || 'video'}${r.media.durationSec ? ` (${r.media.durationSec}s)` : ''} MP4 deliverable` : null,
+          r.toolContext ? `\n--- Live Tool Context ---\n${r.toolContext}` : null,
+          r.reasoning ? `\n--- Model Reasoning ---\n${r.reasoning}` : null,
+        ].filter(Boolean).join('\n');
+        return sendJson(res, 200, {
+          status: 'done',
+          agent: agent.id,
+          backbone: usedBackbone,
+          stepsText,
+          finalOutput: r.content,
+          media: r.media || null,
+          tokens,
+        });
+      }
+      return sendJson(res, 200, jdata);
+    }
+
     if (req.method === 'POST' && pathname === '/ai/agent/run') {
       const authUser = await getAuthUser(req);
       if (!authUser) return sendJson(res, 401, { error: 'Sign in required' });
@@ -4177,6 +4245,28 @@ const server = http.createServer(async (req, res) => {
       else if (/\b(code|python|js|typescript|react|api|sql|bug|function|docker)\b/.test(pLow)) chosenLlm = 'qwen3:8b';
       else if (/\b(image|photo|audio|video|multimodal|translate|story)\b/.test(pLow)) chosenLlm = 'gemma4:e4b';
       else if (/\b(fast|quick|short|summarize)\b/.test(pLow)) chosenLlm = 'llama3.2:3b';
+      if (agent.id === 'moneyprinter-turbo' || agent.id === 'shortgpt') chosenLlm = 'llama3.2:3b';
+
+      const wantsVideoJob = (
+        agent.id === 'moneyprinter-turbo' ||
+        agent.id === 'shortgpt' ||
+        /\b(video|advert|commercial|reel|trailer|promo|mp4|movie|animation|short\s*film)\b/.test(pLow)
+      ) && !/\b(script\s+only|text\s+only)\b/.test(pLow);
+
+      if (wantsVideoJob) {
+        try {
+          const jr = await fetch(`${AI_GATEWAY_BASE}/v1/agent/job`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${AI_GATEWAY_KEY}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ agentId: agent.id, agentName: agent.name, prompt, systemPrompt: agent.systemPrompt, model: chosenLlm }),
+            signal: AbortSignal.timeout(15000),
+          });
+          if (jr.ok) {
+            const jinit = await jr.json();
+            return sendJson(res, 202, { ...jinit, agent: agent.id });
+          }
+        } catch {}
+      }
 
       let mediaModel = null;
       if (agent.id === 'moneyprinter-turbo' || agent.id === 'shortgpt' || /\b(generate|create|make)\s+(an?\s+)?(image|picture|photo|logo)\b/.test(pLow)) {
