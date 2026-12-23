@@ -4703,11 +4703,11 @@ const server = http.createServer(async (req, res) => {
         ),
       );
 
-      // 2. Sandboxes (live count)
-      let sandboxesTotal = 0;
-      let sandboxesRunning = 0;
-      try {
-        const sbList = await new Promise((resolve) => {
+      const withTimeout = (promise, ms, fallback) =>
+        Promise.race([promise.catch(() => fallback), new Promise((r) => setTimeout(() => r(fallback), ms))]);
+
+      const [sbRes, dokRes, domRes, mailDomRes, mailBoxRes] = await Promise.allSettled([
+        new Promise((resolve) => {
           const sreq = https.request(
             {
               hostname: SANDBOX_HOST,
@@ -4726,50 +4726,67 @@ const server = http.createServer(async (req, res) => {
               });
             },
           );
-          sreq.setTimeout(3500, () => { sreq.destroy(); resolve([]); });
+          sreq.setTimeout(1500, () => { sreq.destroy(); resolve([]); });
           sreq.on('error', () => resolve([]));
           sreq.end();
-        });
-        if (Array.isArray(sbList)) {
-          const ownedSb = state.resources?.sandboxes || {};
-          const scoped = isAdmin ? sbList : sbList.filter((s) => ownedSb[s.id] === uid);
-          sandboxesTotal = scoped.length;
-          sandboxesRunning = scoped.filter((s) => String(s.state || s.status || '').toLowerCase() === 'running').length;
-        }
-      } catch {}
+        }),
+        withTimeout(dokploy('/api/project.all'), 1500, []),
+        isAdmin ? withTimeout(namecom('/domains'), 1500, null) : Promise.resolve(null),
+        isAdmin ? withTimeout(stalwartHttpsFetch('/api/principal?types=domain&limit=100'), 1500, null) : Promise.resolve(null),
+        isAdmin ? withTimeout(stalwartHttpsFetch('/api/principal?types=individual&limit=200'), 1500, null) : Promise.resolve(null),
+      ]);
+
+      // 2. Sandboxes (live count)
+      let sandboxesTotal = 0;
+      let sandboxesRunning = 0;
+      const sbList = sbRes.status === 'fulfilled' ? sbRes.value : [];
+      if (Array.isArray(sbList)) {
+        const ownedSb = state.resources?.sandboxes || {};
+        const scoped = isAdmin ? sbList : sbList.filter((s) => ownedSb[s.id] === uid);
+        sandboxesTotal = scoped.length;
+        sandboxesRunning = scoped.filter((s) => String(s.state || s.status || '').toLowerCase() === 'running').length;
+      }
 
       // 3. App Hosting (Dokploy)
       let appProjects = 0;
       let appServicesRunning = 0;
       let appServicesTotal = 0;
-      try {
-        const projects = await dokploy('/api/project.all');
-        if (Array.isArray(projects)) {
-          const ownedProj = state.resources?.projects || {};
-          const scopedProj = isAdmin ? projects : projects.filter((p) => ownedProj[p.projectId] === uid);
-          appProjects = scopedProj.length;
-          for (const p of scopedProj) {
-            for (const env of p.environments || []) {
-              const svcs = [...(env.applications || []), ...(env.compose || []), ...(env.postgres || []), ...(env.redis || [])];
-              appServicesTotal += svcs.length;
-              appServicesRunning += svcs.filter((x) => !x.applicationStatus || x.applicationStatus === 'done' || x.applicationStatus === 'running').length;
-            }
+      const projects = dokRes.status === 'fulfilled' ? dokRes.value : [];
+      if (Array.isArray(projects)) {
+        const ownedProj = state.resources?.projects || {};
+        const scopedProj = isAdmin ? projects : projects.filter((p) => ownedProj[p.projectId] === uid);
+        appProjects = scopedProj.length;
+        for (const p of scopedProj) {
+          for (const env of p.environments || []) {
+            const svcs = [...(env.applications || []), ...(env.compose || []), ...(env.postgres || []), ...(env.redis || [])];
+            appServicesTotal += svcs.length;
+            appServicesRunning += svcs.filter((x) => !x.applicationStatus || x.applicationStatus === 'done' || x.applicationStatus === 'running').length;
           }
         }
-      } catch {}
+      }
 
       // 4. Domains, Email Hosting & API Keys
       const ownedEmailDomains = state.resources?.emailDomains || {};
-      const emailDomainsCount = isAdmin
+      let emailDomainsCount = isAdmin
         ? Object.keys(ownedEmailDomains).length
         : Object.values(ownedEmailDomains).filter((u) => u === uid).length;
       const ownedMailboxes = state.resources?.mailboxes || {};
-      const mailboxesCount = isAdmin
+      let mailboxesCount = isAdmin
         ? Object.keys(ownedMailboxes).length
         : Object.values(ownedMailboxes).filter((u) => u === uid).length;
+      if (isAdmin) {
+        const stalDoms = mailDomRes.status === 'fulfilled' ? mailDomRes.value?.data?.items : null;
+        if (Array.isArray(stalDoms)) emailDomainsCount = Math.max(emailDomainsCount, stalDoms.length);
+        const stalBoxes = mailBoxRes.status === 'fulfilled' ? mailBoxRes.value?.data?.items : null;
+        if (Array.isArray(stalBoxes)) mailboxesCount = Math.max(mailboxesCount, stalBoxes.length);
+      }
       const savedKeys = Object.values(state.resources?.savedApiKeys || {});
       const activeKeysCount = savedKeys.filter((k) => !k.revoked && (isAdmin || k.userId === uid)).length;
-      const domainsCount = (state.domains || []).filter((d) => isAdmin || d.userId === uid).length;
+      let domainsCount = (state.domains || []).filter((d) => isAdmin || d.userId === uid).length;
+      if (isAdmin) {
+        const liveDoms = domRes.status === 'fulfilled' ? domRes.value?.domains : null;
+        if (Array.isArray(liveDoms)) domainsCount = Math.max(domainsCount, liveDoms.length);
+      }
       const activeSubscriptions = (state.subscriptions || []).filter((s) => (isAdmin || s.userId === uid) && s.status === 'active' && Number(s.paidUntil || 0) > Date.now()).length;
 
       const snapshotsCount = 3 + (state.snapshots || []).filter((s) => isAdmin || s.userId === uid).length;

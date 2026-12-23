@@ -2502,6 +2502,9 @@ function renderDashboardChart(containerId, legendId, series, metricKey) {
   const box = $(containerId);
   const leg = $(legendId);
   if (!box) return;
+  box.style.display = 'block';
+  box.style.height = '175px';
+  box.style.padding = '8px 10px';
   const palette = ['#2563eb', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#06b6d4'];
   const modelColors = {};
   let cIdx = 0;
@@ -2509,27 +2512,67 @@ function renderDashboardChart(containerId, legendId, series, metricKey) {
     if (!modelColors[m]) modelColors[m] = palette[cIdx++ % palette.length];
     return modelColors[m];
   };
-  const days = Array.isArray(series) ? series : [];
-  const maxVal = Math.max(1, ...days.map((d) => Number(d[metricKey] || 0)));
-  box.innerHTML = days.map((d) => {
-    const val = Number(d[metricKey] || 0);
-    const totalPct = val > 0 ? Math.max(6, Math.round((val / maxVal) * 100)) : 0;
-    const mods = Object.entries(d.byModel || {}).filter(([, mv]) => Number(mv[metricKey] || 0) > 0);
-    const segs = mods.length
-      ? mods.map(([mName, mv]) => {
-          const segPct = Math.max(8, Math.round((Number(mv[metricKey] || 0) / Math.max(1, val)) * 100));
-          return `<div title="${escapeHtml(mName)}: ${Number(mv[metricKey] || 0).toLocaleString()}" style="width:100%; height:${segPct}%; background:${getColor(mName)}; border-radius:2px;"></div>`;
-        }).join('')
-      : (val > 0 ? `<div style="width:100%; height:100%; background:#2563eb; border-radius:3px;"></div>` : '');
-    const lbl = (d.date || '').slice(5);
+  const days = Array.isArray(series) && series.length
+    ? series
+    : Array.from({ length: 14 }, (_, idx) => ({
+        date: new Date(Date.now() - (13 - idx) * 86400 * 1000).toISOString().slice(0, 10),
+        requests: 0,
+        weightedTokens: 0,
+        byModel: {},
+      }));
+  const rawMax = Math.max(0, ...days.map((d) => Number(d[metricKey] || 0)));
+  const maxVal = rawMax > 0 ? rawMax : (metricKey === 'requests' ? 4 : 1000);
+  const W = 540;
+  const H = 152;
+  const padL = 42;
+  const padR = 10;
+  const padT = 10;
+  const padB = 24;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+  const fmtY = (v) => (v >= 1e6 ? `${(v / 1e6).toFixed(1).replace(/\.0$/, '')}M` : v >= 1e3 ? `${(v / 1e3).toFixed(1).replace(/\.0$/, '')}k` : String(Math.round(v)));
+
+  const gridLines = [0, 0.25, 0.5, 0.75, 1].map((t) => {
+    const y = padT + plotH * (1 - t);
+    const label = fmtY(maxVal * t);
     return `
-      <div style="flex:1; display:flex; flex-direction:column; align-items:center; height:100%; justify-content:flex-end; min-width:14px;">
-        <div title="${escapeHtml(d.date)}: ${val.toLocaleString()}" style="width:100%; max-width:22px; height:${totalPct}%; display:flex; flex-direction:column-reverse; gap:1px; overflow:hidden; border-radius:3px;">
-          ${segs}
-        </div>
-        <div style="font-size:9.5px; color:var(--text-muted); margin-top:4px; white-space:nowrap;">${escapeHtml(lbl)}</div>
-      </div>`;
+      <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="${t === 0 ? '#cbd5e1' : '#e2e8f0'}" stroke-dasharray="${t === 0 ? '' : '3 3'}" stroke-width="1" />
+      <text x="${padL - 6}" y="${(y + 3).toFixed(1)}" text-anchor="end" font-size="10" fill="#64748b">${escapeHtml(label)}</text>
+    `;
   }).join('');
+
+  const slotW = plotW / days.length;
+  const barW = Math.max(8, Math.min(20, slotW * 0.62));
+  const bars = days.map((d, i) => {
+    const val = Number(d[metricKey] || 0);
+    const x = padL + i * slotW + (slotW - barW) / 2;
+    const mods = Object.entries(d.byModel || {}).filter(([, mv]) => Number(mv[metricKey] || 0) > 0);
+    let rects = '';
+    if (val > 0) {
+      if (mods.length) {
+        let curY = padT + plotH;
+        rects = mods.map(([mName, mv]) => {
+          const mVal = Number(mv[metricKey] || 0);
+          const segH = Math.max(2, (mVal / maxVal) * plotH);
+          curY -= segH;
+          const color = getColor(mName);
+          return `<rect x="${x.toFixed(1)}" y="${curY.toFixed(1)}" width="${barW.toFixed(1)}" height="${segH.toFixed(1)}" rx="2" fill="${color}"><title>${escapeHtml(d.date)} · ${escapeHtml(mName)}: ${mVal.toLocaleString()}</title></rect>`;
+        }).join('');
+      } else {
+        const segH = Math.max(3, (val / maxVal) * plotH);
+        const y = padT + plotH - segH;
+        rects = `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${segH.toFixed(1)}" rx="2" fill="#2563eb"><title>${escapeHtml(d.date)}: ${val.toLocaleString()}</title></rect>`;
+      }
+    } else {
+      rects = `<rect x="${x.toFixed(1)}" y="${(padT + plotH - 2).toFixed(1)}" width="${barW.toFixed(1)}" height="2" rx="1" fill="#e2e8f0"><title>${escapeHtml(d.date)}: 0</title></rect>`;
+    }
+    const showLabel = i === 0 || i === 3 || i === 6 || i === 9 || i === days.length - 1;
+    const lbl = showLabel ? (d.date || '').slice(5) : '';
+    const textEl = lbl ? `<text x="${(x + barW / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle" font-size="10" fill="#64748b">${escapeHtml(lbl)}</text>` : '';
+    return rects + textEl;
+  }).join('');
+
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%; height:100%; display:block; overflow:visible;">${gridLines}${bars}</svg>`;
   if (leg) {
     const keys = Object.keys(modelColors);
     leg.innerHTML = keys.length
@@ -2538,60 +2581,67 @@ function renderDashboardChart(containerId, legendId, series, metricKey) {
   }
 }
 
+function applyDashboardData(d) {
+  const ai = d.ai || {};
+  const used = Number(ai.weightedTokens || 0);
+  const isUnlimited = Boolean(ai.unlimited || d.user?.role === 'admin' || platformAuthUser?.role === 'admin');
+  const limit = Number(ai.tokenLimit || 5000000);
+  const pct = isUnlimited ? 0 : Math.min(100, Math.round((used / Math.max(1, limit)) * 100));
+  const email = d.user?.email || platformAuthUser?.email;
+  const role = d.user?.role || platformAuthUser?.role;
+  if ($('#dash-welcome-sub') && email) {
+    $('#dash-welcome-sub').textContent = `Signed in as ${email} (${role === 'admin' ? 'Admin · Full Platform Overview' : 'User Workspace'})`;
+  }
+  const limitLabel = isUnlimited ? '∞' : (limit >= 1e6 ? `${(limit / 1e6).toFixed(1).replace(/\.0$/, '')}M` : limit.toLocaleString());
+  if ($('#dash-ai-tokens')) $('#dash-ai-tokens').textContent = `${used.toLocaleString()} / ${limitLabel}`;
+  if ($('#dash-ai-bar')) $('#dash-ai-bar').style.width = `${pct}%`;
+  if ($('#dash-ai-requests')) $('#dash-ai-requests').textContent = isUnlimited
+    ? `${Number(ai.totalRequests || 0).toLocaleString()} requests · Unlimited (Admin)`
+    : `${Number(ai.totalRequests || 0).toLocaleString()} requests · ${pct}% quota used`;
+  const sbTotal = Math.max(Number(d.sandboxes?.total || 0), (typeof allSandboxes !== 'undefined' ? allSandboxes.length : 0));
+  const sbRun = Math.max(Number(d.sandboxes?.running || 0), (typeof allSandboxes !== 'undefined' ? allSandboxes.filter((s) => String(s.status || s.state || '').toLowerCase() === 'running').length : 0));
+  if ($('#dash-sb-count')) $('#dash-sb-count').textContent = String(sbTotal);
+  if ($('#dash-sb-meta')) $('#dash-sb-meta').textContent = `${sbRun} running · Click to manage`;
+  const appSvc = Math.max(Number(d.appHosting?.totalServices || 0), (typeof paasProjects !== 'undefined' ? paasProjects.reduce((acc, p) => acc + (p.environments || []).reduce((a, e) => a + (e.applications || []).length + (e.compose || []).length + (e.postgres || []).length + (e.redis || []).length, 0), 0) : 0));
+  const appProj = Math.max(Number(d.appHosting?.projects || 0), (typeof paasProjects !== 'undefined' ? paasProjects.length : 0));
+  if ($('#dash-app-count')) $('#dash-app-count').textContent = String(appSvc);
+  if ($('#dash-app-meta')) $('#dash-app-meta').textContent = `${Math.max(Number(d.appHosting?.runningServices || 0), appSvc)} running · ${appProj} project(s)`;
+  const domCount = Math.max(Number(d.domains?.count || 0), (typeof allDomains !== 'undefined' ? allDomains.length : 0));
+  if ($('#dash-dom-count')) $('#dash-dom-count').textContent = String(domCount);
+  const snapCount = Math.max(Number(d.snapshots?.count || 0), (typeof cachedSnapshotsList !== 'undefined' ? cachedSnapshotsList.length : 0));
+  if ($('#dash-snap-count')) $('#dash-snap-count').textContent = String(snapCount);
+  if ($('#dash-mail-count')) $('#dash-mail-count').textContent = String(d.email?.mailboxes ?? 0);
+  if ($('#dash-mail-meta')) $('#dash-mail-meta').textContent = `${d.email?.mailboxes ?? 0} mailbox(es) · ${d.email?.domains ?? 0} email domain(s)`;
+  if ($('#dash-in-tok')) $('#dash-in-tok').textContent = Number(ai.inputTokens || 0).toLocaleString();
+  if ($('#dash-out-tok')) $('#dash-out-tok').textContent = Number(ai.outputTokens || 0).toLocaleString();
+  if ($('#dash-req-total')) $('#dash-req-total').textContent = Number(ai.totalRequests || 0).toLocaleString();
+  if ($('#dash-keys-active')) $('#dash-keys-active').textContent = String(Math.max(Number(d.apiKeys?.active || 0), (typeof allApiKeys !== 'undefined' ? allApiKeys.filter((k) => !k.revoked_at).length : 0)));
+  if ($('#dash-chart-req-total')) $('#dash-chart-req-total').textContent = Number(ai.totalRequests || 0).toLocaleString();
+  if ($('#dash-chart-tok-total')) $('#dash-chart-tok-total').textContent = used.toLocaleString();
+  renderDashboardChart('#dash-chart-requests', '#dash-chart-req-legend', ai.dailySeries || [], 'requests');
+  renderDashboardChart('#dash-chart-tokens', '#dash-chart-tok-legend', ai.dailySeries || [], 'weightedTokens');
+
+  const tbody = $('#dash-models-tbody');
+  if (tbody) {
+    const rows = ai.topModels || [];
+    tbody.innerHTML = rows.length
+      ? rows.map((m) => `
+        <tr>
+          <td><code style="font-weight:600;">${escapeHtml(m.model)}</code></td>
+          <td>${Number(m.requests || 0).toLocaleString()}</td>
+          <td>${Number(m.inputTokens || 0).toLocaleString()}</td>
+          <td>${Number(m.outputTokens || 0).toLocaleString()}</td>
+          <td><strong>${Number(m.weightedTokens || 0).toLocaleString()}</strong></td>
+        </tr>`).join('')
+      : '<tr><td colspan="5"><div class="empty-box"><p>No AI requests recorded yet. Try AI Models in Playground or call the API.</p></div></td></tr>';
+  }
+}
+
 async function loadDashboardView() {
+  applyDashboardData({});
   try {
     const d = await resellerFetch('/dashboard/overview');
-    const ai = d.ai || {};
-    const used = Number(ai.weightedTokens || 0);
-    const isUnlimited = Boolean(ai.unlimited || d.user?.role === 'admin');
-    const limit = Number(ai.tokenLimit || 5000000);
-    const pct = isUnlimited ? 0 : Math.min(100, Math.round((used / Math.max(1, limit)) * 100));
-    if ($('#dash-welcome-sub') && d.user?.email) {
-      $('#dash-welcome-sub').textContent = `Signed in as ${d.user.email} (${d.user.role === 'admin' ? 'Admin · Full Platform Overview' : 'User Workspace'})`;
-    }
-    const limitLabel = isUnlimited ? '∞' : (limit >= 1e6 ? `${(limit / 1e6).toFixed(1).replace(/\.0$/, '')}M` : limit.toLocaleString());
-    if ($('#dash-ai-tokens')) $('#dash-ai-tokens').textContent = `${used.toLocaleString()} / ${limitLabel}`;
-    if ($('#dash-ai-bar')) $('#dash-ai-bar').style.width = `${pct}%`;
-    if ($('#dash-ai-requests')) $('#dash-ai-requests').textContent = isUnlimited
-      ? `${Number(ai.totalRequests || 0).toLocaleString()} requests · Unlimited (Admin)`
-      : `${Number(ai.totalRequests || 0).toLocaleString()} requests · ${pct}% quota used`;
-    const sbTotal = Math.max(Number(d.sandboxes?.total || 0), (typeof allSandboxes !== 'undefined' ? allSandboxes.length : 0));
-    const sbRun = Math.max(Number(d.sandboxes?.running || 0), (typeof allSandboxes !== 'undefined' ? allSandboxes.filter((s) => String(s.status || s.state || '').toLowerCase() === 'running').length : 0));
-    if ($('#dash-sb-count')) $('#dash-sb-count').textContent = String(sbTotal);
-    if ($('#dash-sb-meta')) $('#dash-sb-meta').textContent = `${sbRun} running · Click to manage`;
-    const appSvc = Math.max(Number(d.appHosting?.totalServices || 0), (typeof paasProjects !== 'undefined' ? paasProjects.reduce((acc, p) => acc + (p.environments || []).reduce((a, e) => a + (e.applications || []).length + (e.compose || []).length + (e.postgres || []).length + (e.redis || []).length, 0), 0) : 0));
-    const appProj = Math.max(Number(d.appHosting?.projects || 0), (typeof paasProjects !== 'undefined' ? paasProjects.length : 0));
-    if ($('#dash-app-count')) $('#dash-app-count').textContent = String(appSvc);
-    if ($('#dash-app-meta')) $('#dash-app-meta').textContent = `${Math.max(Number(d.appHosting?.runningServices || 0), appSvc)} running · ${appProj} project(s)`;
-    const domCount = Math.max(Number(d.domains?.count || 0), (typeof allDomains !== 'undefined' ? allDomains.length : 0));
-    if ($('#dash-dom-count')) $('#dash-dom-count').textContent = String(domCount);
-    const snapCount = Math.max(Number(d.snapshots?.count || 0), (typeof cachedSnapshotsList !== 'undefined' ? cachedSnapshotsList.length : 0));
-    if ($('#dash-snap-count')) $('#dash-snap-count').textContent = String(snapCount);
-    if ($('#dash-mail-count')) $('#dash-mail-count').textContent = String(d.email?.mailboxes ?? 0);
-    if ($('#dash-mail-meta')) $('#dash-mail-meta').textContent = `${d.email?.mailboxes ?? 0} mailbox(es) · ${d.email?.domains ?? 0} email domain(s)`;
-    if ($('#dash-in-tok')) $('#dash-in-tok').textContent = Number(ai.inputTokens || 0).toLocaleString();
-    if ($('#dash-out-tok')) $('#dash-out-tok').textContent = Number(ai.outputTokens || 0).toLocaleString();
-    if ($('#dash-req-total')) $('#dash-req-total').textContent = Number(ai.totalRequests || 0).toLocaleString();
-    if ($('#dash-keys-active')) $('#dash-keys-active').textContent = String(Math.max(Number(d.apiKeys?.active || 0), (typeof allApiKeys !== 'undefined' ? allApiKeys.filter((k) => !k.revoked_at).length : 0)));
-    if ($('#dash-chart-req-total')) $('#dash-chart-req-total').textContent = Number(ai.totalRequests || 0).toLocaleString();
-    if ($('#dash-chart-tok-total')) $('#dash-chart-tok-total').textContent = used.toLocaleString();
-    renderDashboardChart('#dash-chart-requests', '#dash-chart-req-legend', ai.dailySeries || [], 'requests');
-    renderDashboardChart('#dash-chart-tokens', '#dash-chart-tok-legend', ai.dailySeries || [], 'weightedTokens');
-
-    const tbody = $('#dash-models-tbody');
-    if (tbody) {
-      const rows = ai.topModels || [];
-      tbody.innerHTML = rows.length
-        ? rows.map((m) => `
-          <tr>
-            <td><code style="font-weight:600;">${escapeHtml(m.model)}</code></td>
-            <td>${Number(m.requests || 0).toLocaleString()}</td>
-            <td>${Number(m.inputTokens || 0).toLocaleString()}</td>
-            <td>${Number(m.outputTokens || 0).toLocaleString()}</td>
-            <td><strong>${Number(m.weightedTokens || 0).toLocaleString()}</strong></td>
-          </tr>`).join('')
-        : '<tr><td colspan="5"><div class="empty-box"><p>No AI requests recorded yet. Try AI Models in Playground or call the API.</p></div></td></tr>';
-    }
+    applyDashboardData(d);
   } catch (e) {
     console.warn('Dashboard load warning:', e.message);
   }
