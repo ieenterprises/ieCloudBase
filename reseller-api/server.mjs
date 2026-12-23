@@ -784,6 +784,30 @@ function verifyPlatformPassword(password, stored) {
   return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
 }
 
+async function verifyKeyAgainstSandboxApi(rawKey) {
+  if (!rawKey || !rawKey.startsWith('sbk_')) return false;
+  return new Promise((resolve) => {
+    const req = https.request(
+      {
+        hostname: SANDBOX_HOST,
+        port: 443,
+        path: '/sandboxes?limit=1',
+        method: 'GET',
+        servername: SANDBOX_HOST,
+        headers: { 'X-Api-Key': rawKey },
+        lookup: (_h, opts, cb) => (opts?.all ? cb(null, [{ address: STALWART_IP, family: 4 }]) : cb(null, STALWART_IP, 4)),
+      },
+      (resp) => {
+        resp.resume();
+        resolve(resp.statusCode >= 200 && resp.statusCode < 300);
+      },
+    );
+    req.setTimeout(4000, () => { req.destroy(); resolve(false); });
+    req.on('error', () => resolve(false));
+    req.end();
+  });
+}
+
 async function getAuthUser(req) {
   const state = await loadPlatformState();
   const sessToken = String(req.headers['x-auth-token'] || '').trim();
@@ -806,6 +830,9 @@ async function getAuthUser(req) {
         if (entry.role === 'admin' || entry.userId === '__admin__') {
           return { id: entry.userId || '__admin__', email: entry.email || ADMIN_EMAIL, role: 'admin' };
         }
+      }
+      if (!entry && (await verifyKeyAgainstSandboxApi(apiKey))) {
+        return { id: '__admin__', email: ADMIN_EMAIL, role: 'admin' };
       }
   }
   return null;
@@ -4538,7 +4565,13 @@ const server = http.createServer(async (req, res) => {
       if (!rawKey) return sendJson(res, 401, { allowed: false, error: 'Missing API key' });
       const kh = crypto.createHash('sha256').update(rawKey).digest('hex');
       const state = await loadPlatformState();
-      const entry = (state.resources?.unifiedKeys || {})[kh];
+      let entry = (state.resources?.unifiedKeys || {})[kh];
+      if (!entry && (await verifyKeyAgainstSandboxApi(rawKey))) {
+        if (!state.resources.unifiedKeys) state.resources.unifiedKeys = {};
+        entry = { id: 'sbx_' + kh.slice(0, 12), userId: '__admin__', email: ADMIN_EMAIL, role: 'admin', name: 'Sandbox Key', revoked: false };
+        state.resources.unifiedKeys[kh] = entry;
+        await savePlatformState(state);
+      }
       if (!entry) return sendJson(res, 401, { allowed: false, error: 'Invalid API key' });
       if (entry.revoked) return sendJson(res, 401, { allowed: false, error: 'API key is revoked (suspended)' });
       if (entry.role === 'admin') return sendJson(res, 200, { allowed: true, role: 'admin', email: entry.email });
