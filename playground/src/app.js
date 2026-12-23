@@ -2584,11 +2584,12 @@ function renderDashboardChart(containerId, legendId, series, metricKey) {
 function applyDashboardData(d) {
   const ai = d.ai || {};
   const used = Number(ai.weightedTokens || 0);
-  const isUnlimited = Boolean(ai.unlimited || d.user?.role === 'admin' || platformAuthUser?.role === 'admin');
+  const curUser = typeof platformCurrentUser !== 'undefined' ? platformCurrentUser : null;
+  const isUnlimited = Boolean(ai.unlimited || d.user?.role === 'admin' || curUser?.role === 'admin');
   const limit = Number(ai.tokenLimit || 5000000);
   const pct = isUnlimited ? 0 : Math.min(100, Math.round((used / Math.max(1, limit)) * 100));
-  const email = d.user?.email || platformAuthUser?.email;
-  const role = d.user?.role || platformAuthUser?.role;
+  const email = d.user?.email || curUser?.email;
+  const role = d.user?.role || curUser?.role;
   if ($('#dash-welcome-sub') && email) {
     $('#dash-welcome-sub').textContent = `Signed in as ${email} (${role === 'admin' ? 'Admin · Full Platform Overview' : 'User Workspace'})`;
   }
