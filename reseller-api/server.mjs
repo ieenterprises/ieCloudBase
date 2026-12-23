@@ -4070,7 +4070,6 @@ const server = http.createServer(async (req, res) => {
             if (mTok) reportedTokens = Number(mTok[1]);
           }
         } catch {}
-        res.end();
         const rawTokens = reportedTokens > 0 ? reportedTokens : Math.max(10, Math.round(streamedChars / 16));
         const tokens = rawTokens * getAiModelTokenWeight(reqModel);
         if (authUser.id) {
@@ -4078,6 +4077,7 @@ const server = http.createServer(async (req, res) => {
           recordAiDetailedUsage(fresh, authUser.id, reqModel, Math.round(rawTokens * 0.4), Math.round(rawTokens * 0.6), tokens);
           await savePlatformState(fresh);
         }
+        res.end();
         return;
       }
       const txt = await r.text();
@@ -4116,8 +4116,7 @@ const server = http.createServer(async (req, res) => {
         const isAud = mLow.includes('bark-small') || mLow.includes('edge-tts') || mLow.includes('neural-tts');
         const mediaTokenCost = isVid ? 25000 : (isAud ? 3000 : 2500);
         const fresh = await loadPlatformState();
-        if (!fresh.aiUsage) fresh.aiUsage = {};
-        fresh.aiUsage[authUser.id] = Number(fresh.aiUsage[authUser.id] || 0) + mediaTokenCost;
+        recordAiDetailedUsage(fresh, authUser.id, body.model || 'media', Math.round(mediaTokenCost * 0.3), Math.round(mediaTokenCost * 0.7), mediaTokenCost);
         await savePlatformState(fresh);
       }
       res.writeHead(r.status, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
@@ -4498,8 +4497,7 @@ const server = http.createServer(async (req, res) => {
             const tokens = Math.max(200, Number(gwData.tokens || 350));
             if (authUser.id) {
               const fresh = await loadPlatformState();
-              if (!fresh.aiUsage) fresh.aiUsage = {};
-              fresh.aiUsage[authUser.id] = Number(fresh.aiUsage[authUser.id] || 0) + tokens;
+              recordAiDetailedUsage(fresh, authUser.id, gwData.model || chosenLlm, Math.round(tokens * 0.4), Math.round(tokens * 0.6), tokens);
               await savePlatformState(fresh);
             }
             const usedBackbone = gwData.model || chosenLlm;
@@ -4561,8 +4559,7 @@ const server = http.createServer(async (req, res) => {
       const tokens = Math.max(200, Number(data?.usage?.total_tokens || 250)) + (media ? 2500 : 0);
       if (authUser.id) {
         const fresh = await loadPlatformState();
-        if (!fresh.aiUsage) fresh.aiUsage = {};
-        fresh.aiUsage[authUser.id] = Number(fresh.aiUsage[authUser.id] || 0) + tokens;
+        recordAiDetailedUsage(fresh, authUser.id, chosenLlm, Math.round(tokens * 0.4), Math.round(tokens * 0.6), tokens);
         await savePlatformState(fresh);
       }
 
