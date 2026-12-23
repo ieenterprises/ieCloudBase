@@ -4058,6 +4058,8 @@ const server = http.createServer(async (req, res) => {
         const reader = r.body.getReader();
         const decoder = new TextDecoder();
         let streamedChars = 0;
+        let reportedIn = 0;
+        let reportedOut = 0;
         let reportedTokens = 0;
         try {
           while (true) {
@@ -4066,15 +4068,25 @@ const server = http.createServer(async (req, res) => {
             res.write(value);
             const chunkStr = decoder.decode(value, { stream: true });
             streamedChars += chunkStr.length;
+            const mIn = chunkStr.match(/"prompt_tokens":\s*(\d+)/);
+            const mOut = chunkStr.match(/"completion_tokens":\s*(\d+)/);
             const mTok = chunkStr.match(/"total_tokens":\s*(\d+)/);
+            if (mIn) reportedIn = Number(mIn[1]);
+            if (mOut) reportedOut = Number(mOut[1]);
             if (mTok) reportedTokens = Number(mTok[1]);
+            if (chunkStr.includes('data: [DONE]') || chunkStr.includes('data:[DONE]')) {
+              reader.cancel().catch(() => {});
+              break;
+            }
           }
         } catch {}
-        const rawTokens = reportedTokens > 0 ? reportedTokens : Math.max(10, Math.round(streamedChars / 16));
+        const rawTokens = reportedTokens > 0 ? reportedTokens : (reportedIn + reportedOut > 0 ? reportedIn + reportedOut : Math.max(10, Math.round(streamedChars / 16)));
+        const rawIn = reportedIn > 0 ? reportedIn : Math.round(rawTokens * 0.4);
+        const rawOut = reportedOut > 0 ? reportedOut : Math.round(rawTokens * 0.6);
         const tokens = rawTokens * getAiModelTokenWeight(reqModel);
         if (authUser.id) {
           const fresh = await loadPlatformState();
-          recordAiDetailedUsage(fresh, authUser.id, reqModel, Math.round(rawTokens * 0.4), Math.round(rawTokens * 0.6), tokens);
+          recordAiDetailedUsage(fresh, authUser.id, reqModel, rawIn, rawOut, tokens);
           await savePlatformState(fresh);
         }
         res.end();
