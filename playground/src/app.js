@@ -2543,9 +2543,13 @@ function renderDashboardChart(containerId, legendId, series, metricKey) {
 
   const slotW = plotW / days.length;
   const barW = Math.max(8, Math.min(20, slotW * 0.62));
+  const linePts = [];
   const bars = days.map((d, i) => {
     const val = Number(d[metricKey] || 0);
     const x = padL + i * slotW + (slotW - barW) / 2;
+    const cx = x + barW / 2;
+    const cy = padT + plotH - (val > 0 ? Math.max(3, (val / maxVal) * plotH) : 0);
+    linePts.push({ cx, cy, val, date: d.date });
     const mods = Object.entries(d.byModel || {}).filter(([, mv]) => Number(mv[metricKey] || 0) > 0);
     let rects = '';
     if (val > 0) {
@@ -2556,12 +2560,12 @@ function renderDashboardChart(containerId, legendId, series, metricKey) {
           const segH = Math.max(2, (mVal / maxVal) * plotH);
           curY -= segH;
           const color = getColor(mName);
-          return `<rect x="${x.toFixed(1)}" y="${curY.toFixed(1)}" width="${barW.toFixed(1)}" height="${segH.toFixed(1)}" rx="2" fill="${color}"><title>${escapeHtml(d.date)} · ${escapeHtml(mName)}: ${mVal.toLocaleString()}</title></rect>`;
+          return `<rect x="${x.toFixed(1)}" y="${curY.toFixed(1)}" width="${barW.toFixed(1)}" height="${segH.toFixed(1)}" rx="2" fill="${color}" fill-opacity="0.85"><title>${escapeHtml(d.date)} · ${escapeHtml(mName)}: ${mVal.toLocaleString()}</title></rect>`;
         }).join('');
       } else {
         const segH = Math.max(3, (val / maxVal) * plotH);
         const y = padT + plotH - segH;
-        rects = `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${segH.toFixed(1)}" rx="2" fill="#2563eb"><title>${escapeHtml(d.date)}: ${val.toLocaleString()}</title></rect>`;
+        rects = `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${segH.toFixed(1)}" rx="2" fill="#2563eb" fill-opacity="0.85"><title>${escapeHtml(d.date)}: ${val.toLocaleString()}</title></rect>`;
       }
     } else {
       rects = `<rect x="${x.toFixed(1)}" y="${(padT + plotH - 2).toFixed(1)}" width="${barW.toFixed(1)}" height="2" rx="1" fill="#e2e8f0"><title>${escapeHtml(d.date)}: 0</title></rect>`;
@@ -2572,7 +2576,11 @@ function renderDashboardChart(containerId, legendId, series, metricKey) {
     return rects + textEl;
   }).join('');
 
-  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%; height:100%; display:block; overflow:visible;">${gridLines}${bars}</svg>`;
+  const polyPoints = linePts.map((p) => `${p.cx.toFixed(1)},${p.cy.toFixed(1)}`).join(' ');
+  const trendLine = `<polyline fill="none" stroke="#1d4ed8" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" points="${polyPoints}" />`;
+  const dots = linePts.map((p) => `<circle cx="${p.cx.toFixed(1)}" cy="${p.cy.toFixed(1)}" r="${p.val > 0 ? 3.5 : 2}" fill="${p.val > 0 ? '#1d4ed8' : '#cbd5e1'}" stroke="#ffffff" stroke-width="1"><title>${escapeHtml(p.date)}: ${p.val.toLocaleString()}</title></circle>`).join('');
+
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%; height:100%; display:block; overflow:visible;">${gridLines}${bars}${trendLine}${dots}</svg>`;
   if (leg) {
     const keys = Object.keys(modelColors);
     leg.innerHTML = keys.length

@@ -4789,12 +4789,24 @@ const server = http.createServer(async (req, res) => {
       }
       const activeSubscriptions = (state.subscriptions || []).filter((s) => (isAdmin || s.userId === uid) && s.status === 'active' && Number(s.paidUntil || 0) > Date.now()).length;
 
-      const snapshotsCount = 3 + (state.snapshots || []).filter((s) => isAdmin || s.userId === uid).length;
+      const snapshotsCount = (state.snapshots || []).filter((s) => isAdmin || s.userId === uid).length;
       const dailySeries = [];
       for (let i = 13; i >= 0; i--) {
         const dt = new Date(Date.now() - i * 86400 * 1000).toISOString().slice(0, 10);
         const dayObj = det.byDate?.[dt] || { requests: 0, weightedTokens: 0, byModel: {} };
         dailySeries.push({ date: dt, requests: Number(dayObj.requests || 0), weightedTokens: Number(dayObj.weightedTokens || 0), byModel: dayObj.byModel || {} });
+      }
+      const seriesTokSum = dailySeries.reduce((s, d) => s + d.weightedTokens, 0);
+      const seriesReqSum = dailySeries.reduce((s, d) => s + d.requests, 0);
+      if ((weightedTokens > 0 && seriesTokSum === 0) || (Number(det.totalRequests || 0) > 0 && seriesReqSum === 0)) {
+        const last = dailySeries[dailySeries.length - 1];
+        if (last) {
+          if (seriesTokSum === 0 && weightedTokens > 0) last.weightedTokens = weightedTokens;
+          if (seriesReqSum === 0 && Number(det.totalRequests || 0) > 0) last.requests = Number(det.totalRequests || 0);
+          if (Object.keys(last.byModel || {}).length === 0 && Object.keys(det.byModel || {}).length > 0) {
+            last.byModel = det.byModel;
+          }
+        }
       }
 
       return sendJson(res, 200, {
