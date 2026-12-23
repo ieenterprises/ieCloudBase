@@ -2543,15 +2543,18 @@ async function loadDashboardView() {
     const d = await resellerFetch('/dashboard/overview');
     const ai = d.ai || {};
     const used = Number(ai.weightedTokens || 0);
+    const isUnlimited = Boolean(ai.unlimited || d.user?.role === 'admin');
     const limit = Number(ai.tokenLimit || 5000000);
-    const pct = Math.min(100, Math.round((used / Math.max(1, limit)) * 100));
+    const pct = isUnlimited ? 0 : Math.min(100, Math.round((used / Math.max(1, limit)) * 100));
     if ($('#dash-welcome-sub') && d.user?.email) {
       $('#dash-welcome-sub').textContent = `Signed in as ${d.user.email} (${d.user.role === 'admin' ? 'Admin · Full Platform Overview' : 'User Workspace'})`;
     }
-    const limitLabel = limit >= 1e6 ? `${(limit / 1e6).toFixed(1).replace(/\.0$/, '')}M` : limit.toLocaleString();
+    const limitLabel = isUnlimited ? '∞' : (limit >= 1e6 ? `${(limit / 1e6).toFixed(1).replace(/\.0$/, '')}M` : limit.toLocaleString());
     if ($('#dash-ai-tokens')) $('#dash-ai-tokens').textContent = `${used.toLocaleString()} / ${limitLabel}`;
     if ($('#dash-ai-bar')) $('#dash-ai-bar').style.width = `${pct}%`;
-    if ($('#dash-ai-requests')) $('#dash-ai-requests').textContent = `${Number(ai.totalRequests || 0).toLocaleString()} requests · ${pct}% quota used`;
+    if ($('#dash-ai-requests')) $('#dash-ai-requests').textContent = isUnlimited
+      ? `${Number(ai.totalRequests || 0).toLocaleString()} requests · Unlimited (Admin)`
+      : `${Number(ai.totalRequests || 0).toLocaleString()} requests · ${pct}% quota used`;
     const sbTotal = Math.max(Number(d.sandboxes?.total || 0), (typeof allSandboxes !== 'undefined' ? allSandboxes.length : 0));
     const sbRun = Math.max(Number(d.sandboxes?.running || 0), (typeof allSandboxes !== 'undefined' ? allSandboxes.filter((s) => String(s.status || s.state || '').toLowerCase() === 'running').length : 0));
     if ($('#dash-sb-count')) $('#dash-sb-count').textContent = String(sbTotal);
@@ -7156,7 +7159,10 @@ async function inspectBlueprintFile() {
     const reqSecrets = (res.requiredEnvVars || []);
     const secretInputsHtml = reqSecrets.length ? `
       <div style="margin:12px 0; padding:12px; background:#f8fafc; border:1px solid var(--border); border-radius:8px;">
-        <div style="font-size:12.5px; font-weight:700; color:var(--text-primary); margin-bottom:8px;">Secret Environment Variables (<code>sync: false</code>)</div>
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px;">
+          <div style="font-size:12.5px; font-weight:700; color:var(--text-primary);">Secret Environment Variables (<code>sync: false</code>)</div>
+          <button type="button" class="btn btn-secondary btn-sm" id="bp-secret-toggle-mask">Reveal Values</button>
+        </div>
         <div style="display:flex; flex-direction:column; gap:8px;">
           ${reqSecrets.map((rv) => `
             <div style="display:flex; align-items:center; gap:8px;">
@@ -7182,6 +7188,15 @@ async function inspectBlueprintFile() {
       </div>
     `;
     $('#bp-rescan-btn')?.addEventListener('click', inspectBlueprintFile);
+    let bpSecretsMasked = true;
+    $('#bp-secret-toggle-mask')?.addEventListener('click', () => {
+      bpSecretsMasked = !bpSecretsMasked;
+      bpReviewArea.querySelectorAll('.bp-secret-input').forEach((inp) => {
+        inp.type = bpSecretsMasked ? 'password' : 'text';
+      });
+      const toggleBtn = $('#bp-secret-toggle-mask');
+      if (toggleBtn) toggleBtn.textContent = bpSecretsMasked ? 'Reveal Values' : 'Hide Values';
+    });
     $('#bp-deploy-btn')?.addEventListener('click', async () => {
       const btn = $('#bp-deploy-btn');
       const name = bpNameInput.value.trim();

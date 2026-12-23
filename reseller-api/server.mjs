@@ -4784,7 +4784,8 @@ const server = http.createServer(async (req, res) => {
         user: { email: authUser.email, role: authUser.role },
         ai: {
           weightedTokens,
-          tokenLimit: Number(state.pricing?.aiTokenLimit || 5000000),
+          tokenLimit: isAdmin ? null : Number(state.pricing?.aiTokenLimit || 5000000),
+          unlimited: isAdmin,
           totalRequests: Number(det.totalRequests || 0),
           inputTokens: Number(det.inputTokens || 0),
           outputTokens: Number(det.outputTokens || 0),
