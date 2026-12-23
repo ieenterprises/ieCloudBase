@@ -2890,15 +2890,27 @@ $('#ai-pull-model-inp')?.addEventListener('keydown', (e) => {
 let aiAttachedParts = [];
 let aiAttachedLabel = '';
 
+function getAiMediaType(modelId) {
+  const id = String(modelId || '');
+  const low = id.toLowerCase();
+  const cached = (window.__cachedAiModels || []).find((m) => String(m.id || '').toLowerCase() === low);
+  if (cached?.mediaType && cached.mediaType !== 'text') return cached.mediaType;
+  if (low.includes('sdxl-') || low.includes('flux') || low.includes('p-image') || low.includes('imagen') || low.includes('stable-diffusion')) return 'image';
+  if (low.includes('ltx-video') || low.includes('wan2.') || low.includes('happywan') || low.includes('cogvideox') || low.includes('animatediff') || low.includes('veo') || low.includes('sora')) return 'video';
+  if (low.includes('bark-small') || low.includes('edge-tts') || low.includes('neural-tts') || low.includes('tts') || low.includes('kokoro') || low.includes('orpheus') || low.includes('musicgen')) return 'audio';
+  return 'text';
+}
+
 function updateAiGenOptionsVisibility() {
   const model = ($('#ai-test-model-select')?.value || '').toLowerCase();
   const wrap = $('#ai-gen-options');
   const aspect = $('#ai-aspect-select');
   const dur = $('#ai-duration-select');
   const voiceSel = $('#ai-voice-select');
-  const isImage = model.includes('sdxl-') || model.includes('flux-');
-  const isVideo = model.includes('ltx-video') || model.includes('wan2.1') || model.includes('wan2.2') || model.includes('cogvideox') || model.includes('animatediff');
-  const isAudio = model.includes('bark-small') || model.includes('edge-tts') || model.includes('neural-tts');
+  const mType = getAiMediaType(model);
+  const isImage = mType === 'image';
+  const isVideo = mType === 'video';
+  const isAudio = mType === 'audio';
   if (wrap) wrap.style.display = (isImage || isVideo || isAudio) ? 'flex' : 'none';
   if (aspect) aspect.style.display = (isImage || isVideo) ? 'inline-block' : 'none';
   if (dur) dur.style.display = 'none';
@@ -3037,7 +3049,7 @@ $('#ai-test-send-btn')?.addEventListener('click', async () => {
 
   const low = model.toLowerCase();
   const isAgentRun = (window.__cachedAiAgentIds && window.__cachedAiAgentIds.has(low)) || low.endsWith(':agent');
-  const isMediaGen = low.includes('sdxl-') || low.includes('flux-') || low.includes('bark-small') || low.includes('edge-tts') || low.includes('neural-tts') || low.includes('ltx-video') || low.includes('wan2.1') || low.includes('wan2.2') || low.includes('cogvideox') || low.includes('animatediff');
+  const isMediaGen = getAiMediaType(model) !== 'text';
 
   let chatTimer = null;
   try {
@@ -3177,7 +3189,10 @@ $('#ai-test-send-btn')?.addEventListener('click', async () => {
         openPaystackCheckoutModal(errData, () => $('#ai-test-send-btn')?.click());
         return;
       }
-      throw new Error(errData.error || `HTTP ${resp.status}`);
+      const errMsg = typeof errData.error === 'string'
+        ? errData.error
+        : (errData.error?.message || errData.message || (errData.error ? JSON.stringify(errData.error) : `HTTP ${resp.status}`));
+      throw new Error(errMsg);
     }
     const ctype = resp.headers.get('content-type') || '';
     if (ctype.includes('text/event-stream') && resp.body) {
