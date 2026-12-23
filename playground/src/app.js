@@ -118,6 +118,7 @@ let dropdownSandbox = null;
 
 // --- Navigation ---
 function switchView(viewName) {
+  if (viewName === 'domains') viewName = 'reseller';
   $$('.nav-item').forEach((item) => {
     item.classList.toggle('active', item.dataset.view === viewName);
   });
@@ -1923,9 +1924,21 @@ function updateDomCartBadge() {
 function switchResellerTab(tab) {
   resellerSearchPane.style.display = tab === 'search' ? 'block' : 'none';
   resellerMyDomainsPane.style.display = tab === 'mydomains' ? 'block' : 'none';
+  if ($('#reseller-page-title')) {
+    $('#reseller-page-title').textContent = tab === 'mydomains' ? 'Domains, DNS & Routes' : 'Search for Domain Name';
+  }
+  if ($('#reseller-page-subtitle')) {
+    $('#reseller-page-subtitle').textContent = tab === 'mydomains'
+      ? 'Issue wildcard subdomains and manage HTTPS reverse-proxy routes on your ieSandbox server.'
+      : 'Search, purchase, and manage DNS records for your custom domains on ieCloudbase.';
+  }
   if (tab === 'search') showDomainStep('search');
-  if (tab === 'mydomains') loadResellerDomains();
+  if (tab === 'mydomains') {
+    loadResellerDomains();
+    renderDomainsTable();
+  }
 }
+window.switchResellerTab = switchResellerTab;
 
 resellerTabSearchBtn.addEventListener('click', () => switchResellerTab('search'));
 resellerTabMyDomainsBtn.addEventListener('click', () => switchResellerTab('mydomains'));

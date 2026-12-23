@@ -2266,11 +2266,6 @@
 
       <div class="nav-group-label" style="margin-top: 10px;">Networking</div>
       <ul class="nav-list">
-        <li class="nav-item" data-view="domains" title="Domains & Routes">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
-          <span>Domains &amp; Routes</span>
-          <span class="nav-pill" id="nav-domains-count">3</span>
-        </li>
         <li class="nav-item" data-view="reseller" title="Search Domains">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
           <span>Search Domains</span>
@@ -2366,7 +2361,7 @@
             <div id="dash-app-meta" style="font-size:12px; color:var(--text-secondary);">0 running services · 0 projects →</div>
           </div>
 
-          <div class="dom-card" style="cursor:pointer;" onclick="switchView('domains')">
+          <div class="dom-card" style="cursor:pointer;" onclick="switchView('reseller'); switchResellerTab('mydomains');">
             <div style="font-size:11.5px; color:var(--text-muted); font-weight:600; text-transform:uppercase;">Domains</div>
             <div id="dash-dom-count" style="font-size:20px; font-weight:700; margin:6px 0 4px;">0</div>
             <div id="dash-dom-meta" style="font-size:12px; color:var(--text-secondary);">Manage DNS &amp; routes →</div>
@@ -4614,63 +4609,13 @@
       </div>
     </section>
 
-    <!-- VIEW 4: DOMAINS & ROUTES -->
-    <section id="view-domains" class="view-container">
-      <div class="page-body">
-        <div class="page-header">
-          <div>
-            <h1 class="page-title">Domains &amp; Routes</h1>
-            <p class="page-subtitle">Issue wildcard subdomains and manage HTTPS reverse-proxy routes on your ieSandbox server.</p>
-          </div>
-          <div style="display:flex; gap:8px;">
-            <button class="btn btn-secondary admin-only-ui" id="copy-caddyfile-btn">Copy Caddyfile</button>
-            <button class="btn btn-primary" id="open-domain-drawer-btn">+ Add Route / Domain</button>
-          </div>
-        </div>
-
-        <div class="toolbar">
-          <div class="toolbar-search">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-            <input type="text" id="domains-search" placeholder="Search by domain or target..." />
-          </div>
-          <select class="select" id="domains-type-filter">
-            <option value="all">Type: All</option>
-            <option value="subdomain">Subdomain</option>
-            <option value="custom">Custom Domain</option>
-            <option value="system">System API</option>
-          </select>
-        </div>
-
-        <div class="table-card">
-          <div class="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>Domain / URL</th>
-                  <th>Type</th>
-                  <th>Target Upstream</th>
-                  <th>SSL / Status</th>
-                  <th style="text-align:right;">Actions</th>
-                </tr>
-              </thead>
-              <tbody id="domains-tbody"></tbody>
-            </table>
-          </div>
-          <div class="table-footer">
-            <span id="domains-count-label">0 routes</span>
-            <span class="admin-only-ui">Caddy HTTPS Reverse Proxy</span>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- VIEW 5: SEARCH DOMAINS -->
+    <!-- VIEW 5: SEARCH DOMAINS, MY DOMAINS & ROUTES -->
     <section id="view-reseller" class="view-container">
       <div class="page-body">
         <div class="page-header">
           <div>
-            <h1 class="page-title">Search for Domain Name</h1>
-            <p class="page-subtitle">Search, purchase, and manage DNS records for your custom domains on ieCloudbase.</p>
+            <h1 class="page-title" id="reseller-page-title">Search for Domain Name</h1>
+            <p class="page-subtitle" id="reseller-page-subtitle">Search, purchase, and manage DNS records for your custom domains on ieCloudbase.</p>
           </div>
           <div style="display:flex; gap:8px; align-items:center;">
             <button class="btn btn-secondary" id="reseller-tab-search-btn">Search Domains</button>
@@ -5355,6 +5300,54 @@ YOUR_HOSTNAME</pre>
                     <button type="button" class="btn btn-primary btn-sm" id="transfer-submit-btn">Transfer Domain</button>
                   </div>
                 </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Domains & Routes (Caddy HTTPS Reverse Proxy) -->
+          <div style="margin-top:24px; padding-top:20px; border-top:1px solid var(--border);">
+            <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+              <div>
+                <h2 style="font-size:17px; font-weight:700; margin:0;">Domains &amp; Routes</h2>
+                <p style="font-size:12.5px; color:var(--text-secondary); margin:2px 0 0;">Issue wildcard subdomains and manage HTTPS reverse-proxy routes on your ieSandbox server.</p>
+              </div>
+              <div style="display:flex; gap:8px;">
+                <button class="btn btn-secondary admin-only-ui" id="copy-caddyfile-btn">Copy Caddyfile</button>
+                <button class="btn btn-primary" id="open-domain-drawer-btn">+ Add Route / Domain</button>
+              </div>
+            </div>
+
+            <div class="toolbar">
+              <div class="toolbar-search">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                <input type="text" id="domains-search" placeholder="Search by domain or target..." />
+              </div>
+              <select class="select" id="domains-type-filter">
+                <option value="all">Type: All</option>
+                <option value="subdomain">Subdomain</option>
+                <option value="custom">Custom Domain</option>
+                <option value="system">System API</option>
+              </select>
+            </div>
+
+            <div class="table-card">
+              <div class="table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Domain / URL</th>
+                      <th>Type</th>
+                      <th>Target Upstream</th>
+                      <th>SSL / Status</th>
+                      <th style="text-align:right;">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="domains-tbody"></tbody>
+                </table>
+              </div>
+              <div class="table-footer">
+                <span id="domains-count-label">0 routes</span>
+                <span class="admin-only-ui">Caddy HTTPS Reverse Proxy</span>
               </div>
             </div>
           </div>
