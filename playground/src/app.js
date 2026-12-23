@@ -1708,13 +1708,13 @@ let domainDrawerMode = 'subdomain';
 
 function saveDomainRoutes() {
   localStorage.setItem(getRoutesStorageKey(), JSON.stringify(domainRoutes));
-  navDomainsCount.textContent = domainRoutes.length;
+  if (navDomainsCount) navDomainsCount.textContent = domainRoutes.length;
 }
 
 function renderDomainsTable() {
   const isNonAdmin = Boolean(platformCurrentUser && platformCurrentUser.role !== 'admin');
   const visibleRoutes = isNonAdmin ? domainRoutes.filter((r) => r.type !== 'system') : domainRoutes;
-  navDomainsCount.textContent = visibleRoutes.length;
+  if (navDomainsCount) navDomainsCount.textContent = visibleRoutes.length;
   const q = domainsSearchInput.value.trim().toLowerCase();
   const typeFilter = domainsTypeFilter.value;
 
