@@ -3134,7 +3134,7 @@ $('#ai-test-send-btn')?.addEventListener('click', async () => {
         if (out) out.style.display = 'none';
         if (mediaOut) {
           mediaOut.style.display = 'block';
-          const mediaUrl = res.dataUrl ? dataUrlToBlobUrl(res.dataUrl) : '';
+          const mediaUrl = res.dataUrl ? dataUrlToBlobUrl(res.dataUrl) : (res.url || '');
           if (res.type === 'image' && mediaUrl) {
             mediaOut.innerHTML = `
               <div style="margin-bottom:8px; font-size:12px; color:var(--text-muted);">Generated Image (${escapeHtml(res.width)}×${escapeHtml(res.height)}, ${escapeHtml(aspectRatio)})</div>

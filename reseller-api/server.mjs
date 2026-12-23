@@ -4139,24 +4139,82 @@ const server = http.createServer(async (req, res) => {
       const state = await loadPlatformState();
       if (!(await ensureAiQuotaOrCharge(req, res, authUser, state))) return;
       const body = await readBody(req);
-      const r = await fetch(`${AI_GATEWAY_BASE}/v1/media/generate`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${AI_GATEWAY_KEY}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(360000),
-      });
-      const txt = await r.text();
-      if (r.ok && authUser.id) {
-        const mLow = String(body.model || '').toLowerCase();
-        const isVid = mLow.includes('ltx-video') || mLow.includes('wan2.1') || mLow.includes('wan2.2') || mLow.includes('cogvideox') || mLow.includes('animatediff');
-        const isAud = mLow.includes('bark-small') || mLow.includes('edge-tts') || mLow.includes('neural-tts');
+      const modelId = String(body.model || '').trim();
+      const DEEPINFRA_KEY = String(process.env.DEEPINFRA_API_KEY || '').trim();
+
+      let outStatus = 200;
+      let outPayload = null;
+
+      // 1. Try AI Gateway first
+      let gwOk = false;
+      try {
+        const r = await fetch(`${AI_GATEWAY_BASE}/v1/media/generate`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${AI_GATEWAY_KEY}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(360000),
+        });
+        const txt = await r.text();
+        if (r.ok) {
+          gwOk = true;
+          outStatus = r.status;
+          try { outPayload = JSON.parse(txt); } catch { outPayload = { raw: txt }; }
+        } else if (!(r.status === 400 && txt.includes('Unknown media model') && DEEPINFRA_KEY && modelId.includes('/'))) {
+          res.writeHead(r.status, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+          return res.end(txt);
+        }
+      } catch (gwErr) {
+        if (!DEEPINFRA_KEY || !modelId.includes('/')) {
+          return sendJson(res, 502, { error: gwErr.message });
+        }
+      }
+
+      // 2. Fallback to DeepInfra native inference for DeepInfra media models (Veo, FLUX, p-image, HappyWan, Qwen3-TTS, etc.)
+      if (!gwOk && DEEPINFRA_KEY && modelId.includes('/')) {
+        const mLow = modelId.toLowerCase();
+        const isVid = mLow.includes('veo') || mLow.includes('wan') || mLow.includes('sora') || mLow.includes('video');
+        const isAud = mLow.includes('tts') || mLow.includes('kokoro') || mLow.includes('orpheus') || mLow.includes('music');
+        const diBody = isAud
+          ? { text: body.prompt, prompt: body.prompt, ...(body.voice ? { voice: body.voice } : {}) }
+          : (isVid
+            ? { prompt: body.prompt, ...(body.aspectRatio ? { aspect_ratio: body.aspectRatio } : {}) }
+            : { prompt: body.prompt });
+        const diRes = await fetch(`https://api.deepinfra.com/v1/inference/${modelId}`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${DEEPINFRA_KEY}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify(diBody),
+          signal: AbortSignal.timeout(360000),
+        });
+        const diData = await diRes.json().catch(() => ({}));
+        if (!diRes.ok) {
+          const msg = diData?.detail?.error || diData?.detail || diData?.error?.message || diData?.error || `DeepInfra HTTP ${diRes.status}`;
+          return sendJson(res, diRes.status, { error: typeof msg === 'string' ? msg : JSON.stringify(msg) });
+        }
+        if (Array.isArray(diData.videos) && diData.videos[0]) {
+          outPayload = { type: 'video', url: diData.videos[0], width: 1280, height: 720, model: modelId };
+        } else if (Array.isArray(diData.images) && diData.images[0]) {
+          const img = diData.images[0];
+          const dataUrl = img.startsWith('data:') ? img : (img.startsWith('http') ? '' : `data:image/png;base64,${img}`);
+          outPayload = { type: 'image', ...(dataUrl ? { dataUrl } : { url: img }), width: 1024, height: 1024, model: modelId };
+        } else if (diData.audio || (Array.isArray(diData.audios) && diData.audios[0])) {
+          const aud = diData.audio || diData.audios[0];
+          const dataUrl = aud.startsWith('data:') ? aud : (aud.startsWith('http') ? '' : `data:audio/mp3;base64,${aud}`);
+          outPayload = { type: 'audio', ...(dataUrl ? { dataUrl } : { url: aud }), voice: body.voice || 'Neural TTS', model: modelId };
+        } else {
+          outPayload = diData;
+        }
+      }
+
+      if (authUser.id && outPayload) {
+        const mLow = modelId.toLowerCase();
+        const isVid = mLow.includes('ltx-video') || mLow.includes('wan') || mLow.includes('cogvideox') || mLow.includes('animatediff') || mLow.includes('veo') || mLow.includes('sora');
+        const isAud = mLow.includes('bark-small') || mLow.includes('edge-tts') || mLow.includes('neural-tts') || mLow.includes('tts') || mLow.includes('kokoro') || mLow.includes('orpheus');
         const mediaTokenCost = isVid ? 25000 : (isAud ? 3000 : 2500);
         const fresh = await loadPlatformState();
-        recordAiDetailedUsage(fresh, authUser.id, body.model || 'media', Math.round(mediaTokenCost * 0.3), Math.round(mediaTokenCost * 0.7), mediaTokenCost);
+        recordAiDetailedUsage(fresh, authUser.id, modelId || 'media', Math.round(mediaTokenCost * 0.3), Math.round(mediaTokenCost * 0.7), mediaTokenCost);
         await savePlatformState(fresh);
       }
-      res.writeHead(r.status, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
-      return res.end(txt);
+      return sendJson(res, outStatus, outPayload || {});
     }
 
     const AI_AGENTS = [
