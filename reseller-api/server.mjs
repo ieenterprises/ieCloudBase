@@ -4091,7 +4091,17 @@ const server = http.createServer(async (req, res) => {
           loadPlatformState(),
         ]);
         const d = await r.json().catch(() => ({ data: [] }));
-        let list = (d.data || []).map(enrichAiModel);
+        const customList = Array.isArray(state.customDeepInfraModels) ? state.customDeepInfraModels : [];
+        const mergedRaw = [...(d.data || [])];
+        const seenIds = new Set(mergedRaw.map((x) => String(x.id || '').toLowerCase()));
+        for (const cm of customList) {
+          const cid = String(cm.id || cm || '').trim();
+          if (cid && !seenIds.has(cid.toLowerCase())) {
+            seenIds.add(cid.toLowerCase());
+            mergedRaw.push(typeof cm === 'string' ? { id: cid } : cm);
+          }
+        }
+        let list = mergedRaw.map(enrichAiModel);
         if (isNonAdmin) {
           const ownedList = (state.resources?.userAiModels?.[authUser.id] || []).map((x) => String(x).toLowerCase());
           list = list.filter((m) => ownedList.includes(m.id.toLowerCase()) || ownedList.includes(m.id.toLowerCase().replace(/:latest$/, '')));
@@ -4600,30 +4610,63 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, deleted: keyId });
     }
 
-    if (req.method === 'GET' && pathname === '/ai/ollama/search') {
+    if (req.method === 'GET' && (pathname === '/ai/deepinfra/search' || pathname === '/ai/ollama/search')) {
       const authUser = await getAuthUser(req);
       if (!authUser || authUser.role !== 'admin') return sendJson(res, 403, { error: 'Admin access required' });
       const q = String(url.searchParams.get('q') || '').trim();
-      const target = q ? `https://ollama.com/search?q=${encodeURIComponent(q)}` : 'https://ollama.com/library';
+      const qLow = q.toLowerCase();
       try {
-        const resp = await fetch(target, { headers: { 'User-Agent': 'ieCloudbase-ModelCatalog/1.0' }, signal: AbortSignal.timeout(10000) });
-        const html = await resp.text();
-        const models = [];
-        const seen = new Set();
-        const itemRe = /href="\/library\/([^"/?#]+)"[\s\S]{0,900}?(?:<p[^>]*>([\s\S]*?)<\/p>)?/g;
-        let m;
-        while ((m = itemRe.exec(html)) !== null && models.length < 24) {
-          const name = m[1].trim();
-          if (!name || seen.has(name) || name.includes('.')) continue;
-          seen.add(name);
-          const block = m[0];
-          const summary = (m[2] || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-          const tags = [...new Set([...block.matchAll(/<span[^>]*x-test-size[^>]*>([^<]+)<\/span>/g)].map((t) => t[1].trim()))].slice(0, 5);
-          models.push({ name, summary, tags });
+        const [gwResp, state] = await Promise.all([
+          fetch(`${AI_GATEWAY_BASE}/v1/models`, {
+            headers: { Authorization: `Bearer ${AI_GATEWAY_KEY}` },
+            signal: AbortSignal.timeout(8000),
+          }).catch(() => null),
+          loadPlatformState(),
+        ]);
+        const gwJson = gwResp && gwResp.ok ? await gwResp.json().catch(() => ({ data: [] })) : { data: [] };
+        const installedSet = new Set([
+          ...(gwJson.data || []).map((x) => String(x.id || '').toLowerCase()),
+          ...(Array.isArray(state.customDeepInfraModels) ? state.customDeepInfraModels.map((x) => String(x.id || x || '').toLowerCase()) : []),
+        ]);
+
+        const DEEPINFRA_KEY = String(process.env.DEEPINFRA_API_KEY || '').trim();
+        let diCatalog = [];
+        try {
+          const diRes = await fetch('https://api.deepinfra.com/v1/openai/models', {
+            headers: DEEPINFRA_KEY ? { Authorization: `Bearer ${DEEPINFRA_KEY}` } : {},
+            signal: AbortSignal.timeout(10000),
+          });
+          if (diRes.ok) {
+            const diJson = await diRes.json().catch(() => ({ data: [] }));
+            diCatalog = (diJson.data || []).map((x) => String(x.id || '').trim()).filter(Boolean);
+          }
+        } catch {}
+        if (!diCatalog.length) {
+          try {
+            const pubRes = await fetch('https://api.deepinfra.com/models/list?limit=200', { signal: AbortSignal.timeout(10000) });
+            if (pubRes.ok) {
+              const pubJson = await pubRes.json().catch(() => []);
+              if (Array.isArray(pubJson)) {
+                diCatalog = pubJson.map((x) => String(x.model_name || x.id || '').trim()).filter(Boolean);
+              }
+            }
+          } catch {}
         }
-        return sendJson(res, 200, { query: q, models });
+
+        const uniqueDi = [...new Set(diCatalog)];
+        const matched = uniqueDi
+          .filter((id) => !qLow || id.toLowerCase().includes(qLow))
+          .slice(0, 30)
+          .map((id) => {
+            const enriched = enrichAiModel({ id });
+            return {
+              ...enriched,
+              alreadyInstalled: installedSet.has(id.toLowerCase()),
+            };
+          });
+        return sendJson(res, 200, { query: q, models: matched });
       } catch (e) {
-        return sendJson(502, { error: `Ollama search failed: ${e.message}` });
+        return sendJson(res, 502, { error: `DeepInfra search failed: ${e.message}` });
       }
     }
 
@@ -4830,14 +4873,23 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && pathname === '/ai/pull') {
       const authUser = await getAuthUser(req);
       if (!authUser) return sendJson(res, 401, { error: 'Sign in required' });
-      if (authUser.role !== 'admin') return sendJson(res, 403, { error: 'Only Admin can search and pull new AI models from Ollama' });
+      if (authUser.role !== 'admin') return sendJson(res, 403, { error: 'Only Admin can pull new AI models from DeepInfra' });
       const body = await readBody(req);
-      const model = String(body.model || '').trim().toLowerCase();
+      const model = String(body.model || '').trim();
       if (!model) return sendJson(res, 400, { error: 'Model name is required' });
+      if (model.includes('/') || body.source === 'deepinfra') {
+        const state = await loadPlatformState();
+        if (!Array.isArray(state.customDeepInfraModels)) state.customDeepInfraModels = [];
+        if (!state.customDeepInfraModels.some((m) => String(m.id || m || '').toLowerCase() === model.toLowerCase())) {
+          state.customDeepInfraModels.push({ id: model, owned_by: 'iecloudbase', addedAt: new Date().toISOString() });
+          await savePlatformState(state);
+        }
+        return sendJson(res, 200, { status: 'success', model, source: 'deepinfra' });
+      }
       const r = await fetch(`${AI_GATEWAY_BASE}/admin/pull`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${AI_GATEWAY_KEY}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model }),
+        body: JSON.stringify({ model: model.toLowerCase() }),
         signal: AbortSignal.timeout(300000),
       });
       const txt = await r.text();

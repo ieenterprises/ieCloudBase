@@ -2787,7 +2787,9 @@ function renderAiModelsTable(models) {
   const tbody = $('#ai-models-tbody');
   const sel = $('#ai-test-model-select');
   if (!tbody) return;
+  const searchQ = ($('#ai-pull-model-inp')?.value || '').trim().toLowerCase();
   const filtered = (models || []).filter((m) => {
+    if (searchQ && !String(m.id || '').toLowerCase().includes(searchQ) && !String(m.capabilities || '').toLowerCase().includes(searchQ)) return false;
     if (activeAiTierFilter !== 'all' && m.tier !== activeAiTierFilter) return false;
     if (activeAiCapFilter !== 'all' && !(Array.isArray(m.tags) && m.tags.includes(activeAiCapFilter))) return false;
     return true;
@@ -2922,49 +2924,62 @@ $('#ai-copy-url-btn')?.addEventListener('click', async () => {
   setStatus(`Copied AI API URL: ${url}`, 'connected');
 });
 
-async function runOllamaCatalogSearch() {
+async function runDeepInfraCatalogSearch() {
   const q = ($('#ai-pull-model-inp')?.value || '').trim();
   const box = $('#ai-ollama-results');
   const btn = $('#ai-ollama-search-btn');
+  // 1. Immediately filter the ieCloudbase models table so user sees what's already installed
+  const cached = window.__cachedAiModels || [];
+  renderAiModelsTable(cached);
+  const localMatches = q
+    ? cached.filter((m) => String(m.id || '').toLowerCase().includes(q.toLowerCase()))
+    : cached;
+
   if (!box) return;
+  if (!q) {
+    box.style.display = 'none';
+    box.innerHTML = '';
+    return;
+  }
   if (btn) { btn.disabled = true; btn.textContent = 'Searching...'; }
   box.style.display = 'block';
-  box.innerHTML = '<div style="font-size:12.5px; color:var(--text-muted);">Searching Ollama library...</div>';
+  box.innerHTML = `<div style="font-size:12.5px; color:var(--text-muted);">Matched <strong>${localMatches.length}</strong> model(s) on ieCloudbase. Checking DeepInfra catalog...</div>`;
   try {
-    const data = await resellerFetch(`/ai/ollama/search?q=${encodeURIComponent(q)}`);
+    const data = await resellerFetch(`/ai/deepinfra/search?q=${encodeURIComponent(q)}`);
     const items = data.models || [];
+    const newItems = items.filter((m) => !m.alreadyInstalled);
+    const headerHtml = `<div style="font-size:12px; color:var(--text-secondary); padding-bottom:8px; border-bottom:1px solid var(--border); margin-bottom:4px;"><strong>${localMatches.length}</strong> already on ieCloudbase (shown in table below) · <strong>${newItems.length}</strong> new model(s) available on DeepInfra</div>`;
     if (!items.length) {
-      box.innerHTML = '<div style="font-size:12.5px; color:var(--text-muted);">No matching Ollama models found. You can still type an exact tag (e.g. <code>qwen3:8b</code>) and click + Pull Model.</div>';
+      box.innerHTML = headerHtml + '<div style="font-size:12.5px; color:var(--text-muted); padding-top:6px;">No matching models found on DeepInfra.</div>';
       return;
     }
-    box.innerHTML = items.map((m) => {
-      const tagButtons = (m.tags && m.tags.length ? m.tags : ['latest']).map((t) => {
-        const fullTag = t === 'latest' ? m.name : `${m.name}:${t}`;
-        return `<button type="button" class="btn btn-primary btn-sm ai-ollama-pull-tag-btn" data-model="${escapeHtml(fullTag)}" style="padding:2px 8px; font-size:11px;">+ Pull ${escapeHtml(fullTag)}</button>`;
-      }).join(' ');
+    box.innerHTML = headerHtml + items.map((m) => {
+      const actionHtml = m.alreadyInstalled
+        ? '<span class="badge badge-running" style="font-size:11px;">✓ On ieCloudbase</span>'
+        : `<button type="button" class="btn btn-primary btn-sm ai-di-pull-btn" data-model="${escapeHtml(m.id)}" style="padding:3px 10px; font-size:11.5px;">+ Pull to ieCloudbase</button>`;
       return `
         <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; padding:8px 0; border-bottom:1px solid var(--border);">
           <div style="min-width:220px; flex:1;">
-            <strong style="font-size:13px;">${escapeHtml(m.name)}</strong>
-            <div style="font-size:11.5px; color:var(--text-secondary); margin-top:2px;">${escapeHtml(m.summary || 'Ollama open-weight model')}</div>
+            <code style="font-size:13px; font-weight:700;">${escapeHtml(m.id)}</code>
+            <div style="font-size:11.5px; color:var(--text-secondary); margin-top:2px;">${escapeHtml(m.tier)} (${m.weight}x · ${escapeHtml(m.estTokensPerReq)}) · ${escapeHtml(m.capabilities)}</div>
           </div>
-          <div style="display:flex; gap:6px; flex-wrap:wrap;">${tagButtons}</div>
+          <div>${actionHtml}</div>
         </div>`;
     }).join('');
-    box.querySelectorAll('.ai-ollama-pull-tag-btn').forEach((pbtn) => {
+    box.querySelectorAll('.ai-di-pull-btn').forEach((pbtn) => {
       pbtn.addEventListener('click', async () => {
         const model = pbtn.dataset.model;
         pbtn.disabled = true;
         pbtn.textContent = 'Pulling...';
         try {
-          await resellerFetch('/ai/pull', { method: 'POST', body: JSON.stringify({ model }) });
-          setStatus(`Pulled ${model} to Ollama + Modal GPU`, 'connected');
+          await resellerFetch('/ai/pull', { method: 'POST', body: JSON.stringify({ model, source: 'deepinfra' }) });
+          setStatus(`Pulled ${model} from DeepInfra into ieCloudbase`, 'connected');
           await loadAiModelsView();
+          await runDeepInfraCatalogSearch();
         } catch (err) {
           setStatus(`Pull failed: ${err.message}`, 'error');
-        } finally {
           pbtn.disabled = false;
-          pbtn.textContent = `+ Pull ${model}`;
+          pbtn.textContent = '+ Pull to ieCloudbase';
         }
       });
     });
@@ -2975,9 +2990,10 @@ async function runOllamaCatalogSearch() {
   }
 }
 
-$('#ai-ollama-search-btn')?.addEventListener('click', runOllamaCatalogSearch);
+$('#ai-ollama-search-btn')?.addEventListener('click', runDeepInfraCatalogSearch);
+$('#ai-pull-model-inp')?.addEventListener('input', () => renderAiModelsTable(window.__cachedAiModels || []));
 $('#ai-pull-model-inp')?.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') { e.preventDefault(); runOllamaCatalogSearch(); }
+  if (e.key === 'Enter') { e.preventDefault(); runDeepInfraCatalogSearch(); }
 });
 
 let aiAttachedParts = [];
