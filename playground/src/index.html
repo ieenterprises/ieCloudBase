@@ -5046,6 +5046,7 @@
                     <button type="button" class="dom-action-btn" data-domtab="nsreg"><span>Nameserver Registration</span><span>→</span></button>
                     <button type="button" class="dom-action-btn" data-domtab="contacts"><span>Manage Contacts</span><span>→</span></button>
                     <button type="button" class="dom-action-btn" data-domtab="transfer"><span>Account Transfer</span><span>→</span></button>
+                    <button type="button" class="dom-action-btn" data-domtab="delete" style="color:#b91c1c; border-color:#fecaca; background:#fef2f2;"><span>Delete Domain</span><span>→</span></button>
                   </div>
                   <div style="margin-top:10px;">
                     <button type="button" class="btn btn-secondary btn-sm" id="dom-authcode-btn" style="width:100%;">Show Transfer Authorization Code</button>
@@ -5315,6 +5316,20 @@ YOUR_HOSTNAME</pre>
                       <label><input type="radio" name="transfer-opt" value="new" /> Use domain contacts from new account</label>
                     </div>
                     <button type="button" class="btn btn-primary btn-sm" id="transfer-submit-btn">Transfer Domain</button>
+                  </div>
+                </div>
+
+                <!-- 9. Delete Domain -->
+                <div class="dom-card dom-subpage" id="domsub-delete">
+                  <h3 style="color:#b91c1c;">Delete Domain</h3>
+                  <div style="max-width:460px;">
+                    <div style="padding:12px 14px; border-radius:8px; background:#fef2f2; border:1px solid #fecaca; color:#991b1b; font-size:12.5px; line-height:1.5; margin-bottom:14px;">
+                      <strong>Warning — Permanent Action (No Refund):</strong><br/>
+                      Deleting <strong id="delete-domain-name-label">this domain</strong> will completely remove it from your account, clear all DNS &amp; proxy routes, and forfeit any remaining registration time. Once deleted, the domain becomes available for purchase again at full price.
+                    </div>
+                    <label class="field-label">Type the domain name to confirm deletion</label>
+                    <input class="input" id="delete-domain-confirm-input" placeholder="e.g. example.com" style="margin-bottom:12px;" />
+                    <button type="button" class="btn btn-sm" id="delete-domain-submit-btn" style="background:#dc2626; color:#fff; border:1px solid #b91c1c;">Delete Domain Permanently</button>
                   </div>
                 </div>
               </div>

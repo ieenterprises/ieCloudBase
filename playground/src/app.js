@@ -4645,6 +4645,12 @@ function switchDomTab(tab) {
   if (tab === 'urlfwd') loadUrlForwarding();
   else if (tab === 'emailfwd') loadEmailForwarding();
   else if (tab === 'nsreg') loadVanityNameservers();
+  else if (tab === 'delete') {
+    const lbl = $('#delete-domain-name-label');
+    if (lbl) lbl.textContent = activeDnsDomain || 'this domain';
+    const inp = $('#delete-domain-confirm-input');
+    if (inp) inp.value = '';
+  }
 }
 
 $$('.dom-action-btn').forEach((btn) => {
@@ -5031,6 +5037,33 @@ $('#transfer-submit-btn').addEventListener('click', () => {
   const code = $('#transfer-code-input').value.trim();
   if (!code) return setStatus('Enter an Account Code first', 'error');
   setStatus(`Account transfer request queued for ${activeDnsDomain} -> ${code}`, 'connected');
+});
+
+// 9. Delete Domain Permanently
+$('#delete-domain-submit-btn')?.addEventListener('click', async () => {
+  if (!activeDnsDomain) return;
+  const typed = ($('#delete-domain-confirm-input')?.value || '').trim().toLowerCase();
+  if (typed !== activeDnsDomain.toLowerCase()) {
+    return setStatus(`Type "${activeDnsDomain}" exactly to confirm deletion`, 'error');
+  }
+  const btn = $('#delete-domain-submit-btn');
+  const orig = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'Deleting...';
+  try {
+    await resellerFetch(`/reseller/domains/${encodeURIComponent(activeDnsDomain)}`, { method: 'DELETE' });
+    const deletedName = activeDnsDomain;
+    activeDnsDomain = '';
+    resellerDnsPanel.style.display = 'none';
+    await loadResellerDomains();
+    if (typeof loadDashboardOverview === 'function') loadDashboardOverview().catch(() => {});
+    setStatus(`Domain ${deletedName} permanently deleted and released`, 'connected');
+  } catch (e) {
+    setStatus(`Delete domain failed: ${e.message}`, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = orig;
+  }
 });
 
 // ============================================================================

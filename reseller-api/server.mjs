@@ -2107,19 +2107,32 @@ const server = http.createServer(async (req, res) => {
         body: JSON.stringify({ domainNames: candidates.slice(0, 6) }),
       });
 
-      const results = (data?.results || []).map((r) => {
-        const wholesale = typeof r.purchasePrice === 'number' ? r.purchasePrice : null;
+      const pState = await loadPlatformState();
+      const deletedMap = pState.resources?.deletedDomains || {};
+
+      const results = [];
+      for (const r of (data?.results || [])) {
+        const dKey = String(r.domainName || '').toLowerCase();
+        const delInfo = deletedMap[dKey];
+        let purchasable = Boolean(r.purchasable);
+        let wholesale = typeof r.purchasePrice === 'number' ? r.purchasePrice : null;
+        let renewalPrice = r.renewalPrice ?? null;
+        if (!purchasable && delInfo) {
+          purchasable = true;
+          if (wholesale == null) wholesale = typeof delInfo.wholesalePrice === 'number' ? delInfo.wholesalePrice : (typeof r.renewalPrice === 'number' ? r.renewalPrice : 10.99);
+          if (renewalPrice == null) renewalPrice = wholesale;
+        }
         const retail = wholesale != null ? Number((wholesale + MARKUP_USD).toFixed(2)) : null;
-        return {
+        results.push({
           domainName: r.domainName,
-          purchasable: Boolean(r.purchasable),
+          purchasable,
           premium: Boolean(r.premium),
           wholesalePrice: wholesale,
           markupUsd: MARKUP_USD,
           retailPrice: retail,
-          renewalPrice: r.renewalPrice ?? null,
-        };
-      });
+          renewalPrice,
+        });
+      }
 
       return sendJson(res, 200, { results });
     }
@@ -2128,9 +2141,10 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && pathname === '/reseller/domains') {
       const authUser = await getAuthUser(req);
       const data = await namecom('/v4/domains');
-      let list = data?.domains || [];
+      const pState = await loadPlatformState();
+      const deletedMap = pState.resources?.deletedDomains || {};
+      let list = (data?.domains || []).filter((d) => !deletedMap[String(d.domainName || '').toLowerCase()]);
       if (authUser && authUser.role !== 'admin') {
-        const pState = await loadPlatformState();
         const owned = pState.resources?.domains || {};
         list = list.filter((d) => owned[String(d.domainName || '').toLowerCase()] === authUser.id);
       }
@@ -2198,21 +2212,43 @@ const server = http.createServer(async (req, res) => {
       }
 
       const registeredDomains = [];
+      const preState = await loadPlatformState();
       for (const item of items) {
         const domainName = String(item.domainName || '').trim();
         if (!domainName) continue;
+        const domKey = domainName.toLowerCase();
         const years = Math.max(1, Math.min(10, parseInt(item.years || '1', 10) || 1));
-        const payload = {
-          domain: { domainName },
-          years,
-        };
-        if (typeof item.wholesalePrice === 'number') {
-          payload.purchasePrice = item.wholesalePrice * years;
+        const wasDeleted = Boolean(preState.resources?.deletedDomains?.[domKey]);
+        let regData = null;
+        if (wasDeleted) {
+          // Domain is still held in our Name.com account after local deletion; re-assign & restore it
+          try {
+            regData = await namecom(`/v4/domains/${encodeURIComponent(domainName)}`);
+          } catch {
+            regData = null;
+          }
+          if (regData && regData.domainName) {
+            regData = { domain: regData };
+            const s = await loadPlatformState();
+            if (s.resources?.deletedDomains) {
+              delete s.resources.deletedDomains[domKey];
+              await savePlatformState(s);
+            }
+          }
         }
-        const regData = await namecom('/v4/domains', {
-          method: 'POST',
-          body: JSON.stringify(payload),
-        });
+        if (!regData) {
+          const payload = {
+            domain: { domainName },
+            years,
+          };
+          if (typeof item.wholesalePrice === 'number') {
+            payload.purchasePrice = item.wholesalePrice * years;
+          }
+          regData = await namecom('/v4/domains', {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          });
+        }
         registeredDomains.push({
           domainName,
           years,
@@ -2314,6 +2350,57 @@ const server = http.createServer(async (req, res) => {
       const domain = decodeURIComponent(domMatch[1]);
       const data = await namecom(`/v4/domains/${encodeURIComponent(domain)}`);
       return sendJson(res, 200, data);
+    }
+
+    // Delete Domain Permanently: DELETE /reseller/domains/:domain
+    if (domMatch && req.method === 'DELETE') {
+      const authUser = await getAuthUser(req);
+      if (!authUser) return sendJson(res, 401, { error: 'Authentication required' });
+      const domain = decodeURIComponent(domMatch[1]).trim();
+      const domKey = domain.toLowerCase();
+      const pState = await loadPlatformState();
+      const ownerId = pState.resources?.domains?.[domKey];
+      if (authUser.role !== 'admin' && ownerId !== authUser.id) {
+        return sendJson(res, 403, { error: 'You do not own this domain' });
+      }
+      // Best-effort: fetch renewal/purchase price, disable autorenew & unlock on Name.com, clear records
+      let wholesalePrice = 10.99;
+      try {
+        const info = await namecom(`/v4/domains/${encodeURIComponent(domain)}`);
+        if (typeof info?.renewalPrice === 'number') wholesalePrice = info.renewalPrice;
+      } catch {}
+      try { await namecom(`/v4/domains/${encodeURIComponent(domain)}:disableAutorenew`, { method: 'POST', body: '{}' }); } catch {}
+      try { await namecom(`/v4/domains/${encodeURIComponent(domain)}:unlock`, { method: 'POST', body: '{}' }); } catch {}
+      try {
+        const recs = await namecom(`/v4/domains/${encodeURIComponent(domain)}/records`);
+        for (const r of (recs?.records || [])) {
+          try { await namecom(`/v4/domains/${encodeURIComponent(domain)}/records/${encodeURIComponent(r.id)}`, { method: 'DELETE' }); } catch {}
+        }
+      } catch {}
+
+      if (!pState.resources) pState.resources = {};
+      if (pState.resources.domains) delete pState.resources.domains[domKey];
+      if (!pState.resources.deletedDomains) pState.resources.deletedDomains = {};
+      pState.resources.deletedDomains[domKey] = {
+        deletedAt: new Date().toISOString(),
+        deletedBy: authUser.id,
+        wholesalePrice,
+      };
+      if (Array.isArray(pState.domains)) {
+        pState.domains = pState.domains.filter((d) => {
+          const dn = String(d.domain || '').toLowerCase();
+          return dn !== domKey && !dn.endsWith('.' + domKey);
+        });
+      }
+      if (Array.isArray(pState.subscriptions)) {
+        pState.subscriptions = pState.subscriptions.map((s) =>
+          s.resourceKind === 'domains' && String(s.resourceId || '').toLowerCase() === domKey
+            ? { ...s, status: 'cancelled' }
+            : s
+        );
+      }
+      await savePlatformState(pState);
+      return sendJson(res, 200, { ok: true, deleted: true, domain });
     }
 
     // Domain Actions: autorenew, whois privacy, lock, renew, authCode, nameservers, contacts
@@ -5248,10 +5335,13 @@ const server = http.createServer(async (req, res) => {
       }
       const savedKeys = Object.values(state.resources?.savedApiKeys || {});
       const activeKeysCount = savedKeys.filter((k) => !k.revoked && (isAdmin || k.userId === uid)).length;
-      const ownedResDomains = Object.values(state.resources?.domains || {}).filter((u) => isAdmin || u === uid).length;
+      const deletedDomMap = state.resources?.deletedDomains || {};
+      const ownedResDomains = Object.entries(state.resources?.domains || {}).filter(([dk, u]) => !deletedDomMap[dk] && (isAdmin || u === uid)).length;
       let domainsCount = Math.max(ownedResDomains, (state.domains || []).filter((d) => isAdmin || d.userId === uid).length);
       if (isAdmin) {
-        const liveDoms = domRes.status === 'fulfilled' ? domRes.value?.domains : null;
+        const liveDoms = domRes.status === 'fulfilled'
+          ? (domRes.value?.domains || []).filter((d) => !deletedDomMap[String(d.domainName || '').toLowerCase()])
+          : null;
         if (Array.isArray(liveDoms)) domainsCount = Math.max(domainsCount, liveDoms.length);
       }
       const activeSubscriptions = (state.subscriptions || []).filter((s) => (isAdmin || s.userId === uid) && s.status === 'active' && Number(s.paidUntil || 0) > Date.now()).length;
