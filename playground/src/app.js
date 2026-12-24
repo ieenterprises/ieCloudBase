@@ -3603,9 +3603,32 @@ function renderPlanCardsGrid(containerId, isLanding = false) {
     if (authScreen) authScreen.style.display = 'none';
   });
 
+  const resetUserWorkspaceState = () => {
+    try { allSandboxes = []; } catch {}
+    try { allApiKeys = []; } catch {}
+    try { cachedSnapshotsList = []; } catch {}
+    try { paasProjects = []; } catch {}
+    try { if (typeof allDomains !== 'undefined') allDomains = []; } catch {}
+    window.__cachedAiModels = [];
+    try { selectedSandboxId = null; } catch {}
+    if ($('#nav-sandbox-count')) $('#nav-sandbox-count').textContent = '0';
+    if ($('#nav-apps-count')) $('#nav-apps-count').textContent = '0';
+    if ($('#nav-email-count')) $('#nav-email-count').textContent = '0';
+    if ($('#nav-ai-count')) $('#nav-ai-count').textContent = '0';
+    if ($('#acct-name-inp')) $('#acct-name-inp').value = '';
+    if ($('#acct-email-inp')) $('#acct-email-inp').value = '';
+    if ($('#acct-pass-inp')) $('#acct-pass-inp').value = '';
+    if ($('#dom-bill-name-txt')) $('#dom-bill-name-txt').textContent = '—';
+    ['#dash-models-tbody', '#reseller-domains-tbody', '#mailboxes-tbody', '#email-domains-tbody', '#apikeys-tbody', '#billing-subs-tbody', '#billing-users-tbody'].forEach((sel) => {
+      const el = $(sel);
+      if (el) el.innerHTML = '';
+    });
+  };
+
   const applyUserSession = (user) => {
+    resetUserWorkspaceState();
     platformCurrentUser = user;
-    try { loadDashboardView(); } catch {}
+    try { switchView('dashboard'); } catch { try { loadDashboardView(); } catch {} }
     document.documentElement.classList.remove('auth-boot-hidden');
     const isAdmin = user?.role === 'admin';
     document.body.classList.toggle('is-admin', isAdmin);
@@ -3643,9 +3666,14 @@ function renderPlanCardsGrid(containerId, isLanding = false) {
     renderPlanCardsGrid('#billing-plans-grid', false);
     loadDomainRoutesForUser();
     renderDomainsTable();
-    loadHostedApps?.();
-    refreshSandboxes?.();
-    loadMailboxesFromServer?.();
+    try { loadBillingOverview?.(); } catch {}
+    try { loadAiModelsView?.(); } catch {}
+    try { loadHostedApps?.(); } catch {}
+    try { refreshSandboxes?.(); } catch {}
+    try { loadMailboxesFromServer?.(); } catch {}
+    try { refreshApiKeys?.(); } catch {}
+    try { loadResellerDomains?.(); } catch {}
+    try { loadSnapshotsView?.(); } catch {}
   };
 
   if (tabIn && tabUp) {
@@ -3834,6 +3862,7 @@ function renderPlanCardsGrid(containerId, isLanding = false) {
     try { await fetch(`${RESELLER_API}/auth/logout`, { method: 'POST', headers: { 'X-Auth-Token': platformAuthToken } }); } catch {}
     platformAuthToken = '';
     platformCurrentUser = null;
+    resetUserWorkspaceState();
     document.body.classList.remove('is-admin');
     document.documentElement.classList.add('auth-boot-hidden');
     localStorage.removeItem('iecloudbase-auth-token');
