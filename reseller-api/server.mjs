@@ -882,6 +882,39 @@ async function requirePaidOrAdmin(req, res, { action, amountUsd, deferConsume = 
   }
   const ref = String(req.headers['x-payment-reference'] || '').trim();
   if (!ref) {
+    const uRec = state.users.find((u) => u.id === user.id);
+    if (uRec && Number(uRec.creditsUsd || 0) >= Number(amountUsd)) {
+      uRec.creditsUsd = Number((Number(uRec.creditsUsd || 0) - Number(amountUsd)).toFixed(2));
+      const payEntry = {
+        id: 'pay_' + crypto.randomBytes(6).toString('hex'),
+        reference: 'CRD_' + Date.now().toString(36) + '_' + crypto.randomBytes(3).toString('hex'),
+        userId: user.id,
+        email: user.email,
+        action,
+        description: `Paid from Prepaid Credits (${action})`,
+        amountUsd: Number(amountUsd),
+        currencyCharged: 'USD',
+        amountCharged: Number(amountUsd),
+        status: 'success',
+        consumed: true,
+        paidWith: 'credits',
+        createdAt: new Date().toISOString(),
+      };
+      state.payments.unshift(payEntry);
+      if (uRec.autoTopUp?.enabled && uRec.savedCard?.authorization_code && uRec.creditsUsd < Number(uRec.autoTopUp.thresholdUsd || 5)) {
+        const topAmt = Math.max(5, Number(uRec.autoTopUp.amountUsd || 10));
+        const topRes = await chargeSavedCard(state, uRec, topAmt, 'topup', `Auto Top-Up ($${topAmt.toFixed(2)})`);
+        if (topRes.ok) uRec.creditsUsd = Number((uRec.creditsUsd + topAmt).toFixed(2));
+      }
+      await savePlatformState(state);
+      return { user, allowed: true, isAdmin: false, paidWith: 'credits', payment: payEntry };
+    }
+    if (uRec?.savedCard?.authorization_code) {
+      const cardRes = await chargeSavedCard(state, uRec, Number(amountUsd), action, `ieCloudbase — ${action}`);
+      if (cardRes.ok) {
+        return { user, allowed: true, isAdmin: false, paidWith: 'saved_card', payment: cardRes.payment };
+      }
+    }
     sendJson(res, 402, { error: 'Payment required before provisioning', paymentRequired: true, action, amountUsd });
     return { user, allowed: false, isAdmin: false };
   }
@@ -2035,7 +2068,7 @@ const server = http.createServer(async (req, res) => {
         amountUsd,
         paymentRef: gate.payment?.reference,
       });
-      return sendJson(res, 201, { subscribed: true, planId, amountUsd, freeForAdmin: gate.isAdmin });
+      return sendJson(res, 201, { subscribed: true, planId, amountUsd, freeForAdmin: gate.isAdmin, paidWith: gate.paidWith || null });
     }
 
     const subDelMatch = pathname.match(/^\/billing\/subscriptions\/([^/]+)$/);

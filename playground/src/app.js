@@ -3836,11 +3836,12 @@ function renderPlanCardsGrid(containerId, isLanding = false) {
       const origTxt = btn.textContent;
       btn.textContent = 'Processing...';
       try {
-        await resellerFetch('/billing/subscribe', {
+        const subRes = await resellerFetch('/billing/subscribe', {
           method: 'POST',
           body: JSON.stringify({ planId }),
         });
-        setStatus(`Subscribed to ${planId} plan`, 'connected');
+        const via = subRes?.paidWith === 'credits' ? ' (paid from Prepaid Credits)' : (subRes?.paidWith === 'saved_card' ? ' (paid with Saved Card)' : '');
+        setStatus(`Subscribed to ${planId} plan${via}`, 'connected');
         await loadBillingOverview();
       } catch (e) {
         setStatus(e.message, 'error');
