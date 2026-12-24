@@ -2693,11 +2693,73 @@ function applyDashboardData(d) {
   }
 }
 
+const DASH_MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const DASH_MONTH_FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+let dashCalViewYear = new Date().getFullYear();
+
+function updateDashCalLabel(ym) {
+  const [y, m] = String(ym || '').split('-').map(Number);
+  if ($('#dash-cal-label') && y && m >= 1 && m <= 12) {
+    $('#dash-cal-label').textContent = `${DASH_MONTH_FULL[m - 1]} ${y}`;
+  }
+}
+
+function renderDashCalPopover() {
+  const grid = $('#dash-cal-months');
+  const yrEl = $('#dash-cal-year');
+  if (!grid || !yrEl) return;
+  yrEl.textContent = String(dashCalViewYear);
+  const selectedYm = $('#dash-month-picker')?.value || new Date().toISOString().slice(0, 7);
+  grid.innerHTML = DASH_MONTH_NAMES.map((name, idx) => {
+    const ym = `${dashCalViewYear}-${String(idx + 1).padStart(2, '0')}`;
+    const isSel = ym === selectedYm;
+    return `<button type="button" class="btn btn-sm ${isSel ? 'btn-primary' : 'btn-secondary'}" data-ym="${ym}" style="padding:5px 4px; font-size:12px;">${name}</button>`;
+  }).join('');
+  grid.querySelectorAll('button[data-ym]').forEach((b) => {
+    b.addEventListener('click', () => {
+      if ($('#dash-month-picker')) $('#dash-month-picker').value = b.dataset.ym;
+      updateDashCalLabel(b.dataset.ym);
+      if ($('#dash-cal-popover')) $('#dash-cal-popover').style.display = 'none';
+      loadDashboardView();
+    });
+  });
+}
+
+$('#dash-cal-btn')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const pop = $('#dash-cal-popover');
+  if (!pop) return;
+  const open = pop.style.display === 'block';
+  if (!open) {
+    const curYm = $('#dash-month-picker')?.value || new Date().toISOString().slice(0, 7);
+    dashCalViewYear = Number(curYm.split('-')[0]) || new Date().getFullYear();
+    renderDashCalPopover();
+  }
+  pop.style.display = open ? 'none' : 'block';
+});
+$('#dash-cal-prev-yr')?.addEventListener('click', (e) => { e.stopPropagation(); dashCalViewYear -= 1; renderDashCalPopover(); });
+$('#dash-cal-next-yr')?.addEventListener('click', (e) => { e.stopPropagation(); dashCalViewYear += 1; renderDashCalPopover(); });
+$('#dash-cal-today')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const curYm = new Date().toISOString().slice(0, 7);
+  if ($('#dash-month-picker')) $('#dash-month-picker').value = curYm;
+  updateDashCalLabel(curYm);
+  if ($('#dash-cal-popover')) $('#dash-cal-popover').style.display = 'none';
+  loadDashboardView();
+});
+document.addEventListener('click', (e) => {
+  const pop = $('#dash-cal-popover');
+  if (pop && pop.style.display === 'block' && !pop.contains(e.target) && e.target !== $('#dash-cal-btn')) {
+    pop.style.display = 'none';
+  }
+});
+
 async function loadDashboardView() {
   const monthInput = $('#dash-month-picker');
   const currentYm = new Date().toISOString().slice(0, 7);
   if (monthInput && !monthInput.value) monthInput.value = currentYm;
   const selectedMonth = monthInput?.value || currentYm;
+  updateDashCalLabel(selectedMonth);
   try { applyDashboardData({ ai: { month: selectedMonth } }); } catch {}
   try {
     const d = await resellerFetch(`/dashboard/overview?month=${encodeURIComponent(selectedMonth)}`);
