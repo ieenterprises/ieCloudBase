@@ -2386,9 +2386,10 @@ async function loadSnapshotsView() {
     if ($('#snap-footer-count')) $('#snap-footer-count').textContent = `${cachedSnapshotsList.length} of ${cachedSnapshotsList.length} snapshot(s)`;
 
     if (drawerSnapshotSelect) {
-      drawerSnapshotSelect.innerHTML = cachedSnapshotsList
-        .map((s) => `<option value="${escapeHtml(s.isDefault ? 'default' : s.name)}">${escapeHtml(s.name)}</option>`)
-        .join('');
+      drawerSnapshotSelect.innerHTML = `<option value="default">Default Sandbox (Ubuntu + Node/Python)</option>` +
+        cachedSnapshotsList
+          .map((s) => `<option value="${escapeHtml(s.name)}">${escapeHtml(s.name)}</option>`)
+          .join('');
     }
 
     if (sbSelect) {

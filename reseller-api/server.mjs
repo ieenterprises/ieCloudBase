@@ -4966,18 +4966,7 @@ const server = http.createServer(async (req, res) => {
       const authUser = await getAuthUser(req);
       const state = await loadPlatformState();
       const custom = (state.snapshots || []).filter((s) => !authUser || authUser.role === 'admin' || s.userId === authUser.id);
-      const builtIn = [
-        {
-          id: 'default',
-          name: 'Default Sandbox (Ubuntu + Node/Python)',
-          baseImage: 'iecloudbase/iesandbox:latest',
-          description: 'Standard pre-warmed sandbox runtime with bash, Node.js, Python, Git, and curl.',
-          setupScript: '',
-          isDefault: true,
-          createdAt: '2026-12-01T00:00:00.000Z',
-        },
-      ];
-      return sendJson(res, 200, { snapshots: [...builtIn, ...custom] });
+      return sendJson(res, 200, { snapshots: custom });
     }
 
     if (req.method === 'POST' && pathname === '/paas/snapshots') {
