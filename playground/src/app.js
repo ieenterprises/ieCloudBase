@@ -2693,25 +2693,26 @@ function applyDashboardData(d) {
   }
 }
 
-var DASH_MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-var DASH_MONTH_FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 var dashCalViewYear = new Date().getFullYear();
 
 function updateDashCalLabel(ym) {
+  const full = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   const [y, m] = String(ym || '').split('-').map(Number);
   if ($('#dash-cal-label') && y && m >= 1 && m <= 12) {
-    $('#dash-cal-label').textContent = `${DASH_MONTH_FULL[m - 1]} ${y}`;
+    $('#dash-cal-label').textContent = `${full[m - 1]} ${y}`;
   }
 }
 
 function renderDashCalPopover() {
+  const names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const grid = $('#dash-cal-months');
   const yrEl = $('#dash-cal-year');
   if (!grid || !yrEl) return;
-  yrEl.textContent = String(dashCalViewYear);
+  const yr = dashCalViewYear || new Date().getFullYear();
+  yrEl.textContent = String(yr);
   const selectedYm = $('#dash-month-picker')?.value || new Date().toISOString().slice(0, 7);
-  grid.innerHTML = DASH_MONTH_NAMES.map((name, idx) => {
-    const ym = `${dashCalViewYear}-${String(idx + 1).padStart(2, '0')}`;
+  grid.innerHTML = names.map((name, idx) => {
+    const ym = `${yr}-${String(idx + 1).padStart(2, '0')}`;
     const isSel = ym === selectedYm;
     return `<button type="button" class="btn btn-sm ${isSel ? 'btn-primary' : 'btn-secondary'}" data-ym="${ym}" style="padding:5px 4px; font-size:12px;">${name}</button>`;
   }).join('');
