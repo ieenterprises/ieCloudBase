@@ -1957,13 +1957,29 @@ var platformCurrentUser = null;
 var platformBillingConfig = { publicKey: '', pricing: { settlementCurrency: 'NGN', usdToNgn: 1600, fxBufferPct: 4, ratesFromUsd: { USD: 1, NGN: 1600, GBP: 0.79, EUR: 0.92, GHS: 15.5, KES: 129, ZAR: 18.2 }, prices: {} } };
 var platformDisplayCurrency = localStorage.getItem('iecloudbase-display-currency') || 'USD';
 
-function formatLocalMoney(usdAmount) {
+function getLocalCurrencyInfo() {
   const cur = platformDisplayCurrency || 'USD';
   const rates = platformBillingConfig?.pricing?.ratesFromUsd || { USD: 1, NGN: 1600 };
-  const rate = rates[cur] || 1;
-  const val = Number(usdAmount || 0) * rate;
+  const rate = Number(rates[cur] || 1);
   const symbols = { USD: '$', NGN: '₦', GBP: '£', EUR: '€', GHS: '₵', KES: 'KSh ', ZAR: 'R' };
-  return `${symbols[cur] || cur + ' '}${val.toLocaleString(undefined, { minimumFractionDigits: cur === 'NGN' ? 0 : 2, maximumFractionDigits: cur === 'NGN' ? 0 : 2 })}`;
+  return { cur, rate, symbol: symbols[cur] || `${cur} ` };
+}
+
+function localAmountToUsd(localAmount) {
+  const { rate } = getLocalCurrencyInfo();
+  return Number((Number(localAmount || 0) / Math.max(0.0001, rate)).toFixed(4));
+}
+
+function usdToLocalRounded(usdAmount) {
+  const { cur, rate } = getLocalCurrencyInfo();
+  const val = Number(usdAmount || 0) * rate;
+  return cur === 'NGN' ? Math.round(val) : Number(val.toFixed(2));
+}
+
+function formatLocalMoney(usdAmount) {
+  const { cur, rate, symbol } = getLocalCurrencyInfo();
+  const val = Number(usdAmount || 0) * rate;
+  return `${symbol}${val.toLocaleString(undefined, { minimumFractionDigits: cur === 'NGN' ? 0 : 2, maximumFractionDigits: cur === 'NGN' ? 0 : 2 })}`;
 }
 
 function promptPaystackPayment({ action, amountUsd, description }) {
@@ -2107,8 +2123,8 @@ async function loadBillingOverview() {
     if (pricingCard) pricingCard.style.display = isAdmin ? 'block' : 'none';
     if (usersCard) usersCard.style.display = isAdmin ? 'block' : 'none';
     if (isAdmin) {
-      if ($('#bill-kpi-mrr')) $('#bill-kpi-mrr').textContent = `$${Number(data.mrrUsd || 0).toFixed(2)}`;
-      if ($('#bill-kpi-rev')) $('#bill-kpi-rev').textContent = `$${Number(data.totalRevenueUsd || 0).toFixed(2)}`;
+      if ($('#bill-kpi-mrr')) $('#bill-kpi-mrr').textContent = formatLocalMoney(data.mrrUsd || 0);
+      if ($('#bill-kpi-rev')) $('#bill-kpi-rev').textContent = formatLocalMoney(data.totalRevenueUsd || 0);
       if ($('#bill-kpi-subs')) $('#bill-kpi-subs').textContent = (data.subscriptions || []).filter((s) => s.status === 'active').length;
       if ($('#bill-kpi-users')) $('#bill-kpi-users').textContent = data.userCount || 0;
       const p = data.pricing || {};
@@ -2197,7 +2213,7 @@ async function loadBillingOverview() {
     }
     const w = data.wallet || {};
     if ($('#bill-credits-val')) {
-      $('#bill-credits-val').textContent = w.creditsUnlimited ? '∞ Unlimited (Admin)' : `$${Number(w.creditsUsd || 0).toFixed(2)}`;
+      $('#bill-credits-val').textContent = w.creditsUnlimited ? '∞ Unlimited (Admin)' : formatLocalMoney(w.creditsUsd || 0);
     }
     if ($('#bill-add-funds-btn')) $('#bill-add-funds-btn').style.display = w.creditsUnlimited ? 'none' : 'inline-flex';
     const usedUsd = Number(w.monthlyUsageUsd || 0);
@@ -2205,8 +2221,8 @@ async function loadBillingOverview() {
     const uPct = w.creditsUnlimited ? 0 : Math.min(100, Math.round((usedUsd / Math.max(1, limUsd)) * 100));
     if ($('#bill-usage-val')) {
       $('#bill-usage-val').innerHTML = w.creditsUnlimited
-        ? `$0.00 <span style="font-size:13px; font-weight:500; color:var(--text-muted);">· Exempt (Admin)</span>`
-        : `$${usedUsd.toFixed(2)} <span style="font-size:13px; font-weight:500; color:var(--text-muted);">/ $${limUsd.toFixed(2)} Limit</span>`;
+        ? `${formatLocalMoney(0)} <span style="font-size:13px; font-weight:500; color:var(--text-muted);">· Exempt (Admin)</span>`
+        : `${formatLocalMoney(usedUsd)} <span style="font-size:13px; font-weight:500; color:var(--text-muted);">/ ${formatLocalMoney(limUsd)} Limit</span>`;
     }
     if ($('#bill-usage-bar')) $('#bill-usage-bar').style.width = `${uPct}%`;
     if ($('#bill-set-limit-btn')) $('#bill-set-limit-btn').style.display = w.creditsUnlimited ? 'none' : 'inline-flex';
@@ -2216,8 +2232,8 @@ async function loadBillingOverview() {
     if ($('#bill-autotopup-state')) $('#bill-autotopup-state').textContent = atu.enabled ? 'ON' : 'OFF';
     if ($('#bill-autotopup-desc')) {
       $('#bill-autotopup-desc').textContent = atu.enabled
-        ? `Automatically adds $${Number(atu.amountUsd || 10).toFixed(2)} when your balance falls below $${Number(atu.thresholdUsd || 5).toFixed(2)}.`
-        : `Enable automatic top-up to add funds when your balance goes below $${Number(atu.thresholdUsd || 5).toFixed(2)}.`;
+        ? `Automatically adds ${formatLocalMoney(atu.amountUsd || 10)} when your balance falls below ${formatLocalMoney(atu.thresholdUsd || 5)}.`
+        : `Enable automatic top-up to add funds when your balance goes below ${formatLocalMoney(atu.thresholdUsd || 5)}.`;
     }
     const inv = w.invoiceDetails || {};
     if ($('#bill-invoice-box')) {
@@ -2347,7 +2363,7 @@ function renderBillingHistoryTable(pays) {
                 <td>${escapeHtml(createdStr)}</td>
                 <td><strong>${escapeHtml(typeLbl)}</strong></td>
                 <td style="font-size:12px; color:var(--text-muted);"><code>${escapeHtml(p.reference || '—')}</code></td>
-                <td><strong>$${Number(p.amountUsd || 0).toFixed(2)}</strong></td>
+                <td><strong>${escapeHtml(formatLocalMoney(p.amountUsd || 0))}</strong></td>
                 <td>${stBadge}</td>
                 <td style="text-align:right;"><button type="button" class="btn btn-secondary btn-sm bill-view-inv-btn" data-ref="${escapeHtml(p.reference || '')}" style="padding:2px 10px; font-size:11.5px;">View</button></td>
               </tr>`;
@@ -2421,27 +2437,27 @@ document.querySelectorAll('.bill-hist-pill').forEach((btn) => {
 });
 
 $('#bill-add-funds-btn')?.addEventListener('click', () => {
+  const { cur, symbol } = getLocalCurrencyInfo();
+  const presets = cur === 'NGN' ? [5000, 10000, 25000, 50000] : [5, 10, 25, 50];
   openBillModal({
     title: 'Add Prepaid Credits',
     submitLabel: 'Continue to Payment',
     bodyHtml: `
-      <div style="font-size:12.5px; color:var(--text-secondary);">Choose a quick amount or enter a custom USD top-up amount:</div>
+      <div style="font-size:12.5px; color:var(--text-secondary);">Choose a quick amount or enter a custom ${escapeHtml(cur)} top-up amount:</div>
       <div style="display:flex; gap:6px; flex-wrap:wrap;">
-        <button type="button" class="btn btn-secondary btn-sm bill-preset-amt" data-amt="5">$5</button>
-        <button type="button" class="btn btn-secondary btn-sm bill-preset-amt" data-amt="10">$10</button>
-        <button type="button" class="btn btn-secondary btn-sm bill-preset-amt" data-amt="25">$25</button>
-        <button type="button" class="btn btn-secondary btn-sm bill-preset-amt" data-amt="50">$50</button>
+        ${presets.map((v) => `<button type="button" class="btn btn-secondary btn-sm bill-preset-amt" data-amt="${v}">${escapeHtml(symbol)}${v.toLocaleString()}</button>`).join('')}
       </div>
       <div>
-        <label class="field-label" for="bm-topup-amt">Amount (USD)</label>
-        <input type="number" min="1" step="0.5" class="input" id="bm-topup-amt" value="10" style="margin-bottom:0;" />
+        <label class="field-label" for="bm-topup-amt">Amount (${escapeHtml(cur)})</label>
+        <input type="number" min="1" step="any" class="input" id="bm-topup-amt" value="${presets[1]}" style="margin-bottom:0;" />
       </div>`,
     onSubmit: async (close) => {
-      const amt = Number($('#bm-topup-amt')?.value || 0);
-      if (isNaN(amt) || amt < 1) throw new Error('Enter at least $1.00 USD');
+      const localVal = Number($('#bm-topup-amt')?.value || 0);
+      const amtUsd = localAmountToUsd(localVal);
+      if (isNaN(localVal) || amtUsd < 0.5) throw new Error('Enter a higher top-up amount (min $0.50 equivalent)');
       close();
-      await promptPaystackPayment({ action: 'topup', amountUsd: amt, description: `Prepaid Credits Top-up ($${amt.toFixed(2)})` });
-      setStatus(`Added $${amt.toFixed(2)} to Prepaid Credits`, 'connected');
+      await promptPaystackPayment({ action: 'topup', amountUsd: amtUsd, description: `Prepaid Credits Top-up (${formatLocalMoney(amtUsd)})` });
+      setStatus(`Added ${formatLocalMoney(amtUsd)} to Prepaid Credits`, 'connected');
       await loadBillingOverview();
     },
   });
@@ -2451,22 +2467,25 @@ $('#bill-add-funds-btn')?.addEventListener('click', () => {
 });
 
 $('#bill-set-limit-btn')?.addEventListener('click', () => {
-  const cur = window.__cachedBillingWallet?.monthlyLimitUsd ?? 100;
+  const { cur } = getLocalCurrencyInfo();
+  const curUsd = window.__cachedBillingWallet?.monthlyLimitUsd ?? 100;
+  const curLocal = usdToLocalRounded(curUsd);
   openBillModal({
     title: 'Set Monthly Usage Limit',
     submitLabel: 'Save Limit',
     bodyHtml: `
       <div style="font-size:12.5px; color:var(--text-secondary);">Cap your maximum monthly spend across ieCloudbase services.</div>
       <div>
-        <label class="field-label" for="bm-limit-amt">Monthly Spend Limit (USD)</label>
-        <input type="number" min="5" step="1" class="input" id="bm-limit-amt" value="${escapeHtml(String(cur))}" style="margin-bottom:0;" />
+        <label class="field-label" for="bm-limit-amt">Monthly Spend Limit (${escapeHtml(cur)})</label>
+        <input type="number" min="1" step="any" class="input" id="bm-limit-amt" value="${escapeHtml(String(curLocal))}" style="margin-bottom:0;" />
       </div>`,
     onSubmit: async (close) => {
-      const val = Number($('#bm-limit-amt')?.value || 0);
-      if (isNaN(val) || val < 5) throw new Error('Minimum monthly limit is $5.00');
-      await resellerFetch('/billing/limit', { method: 'POST', body: JSON.stringify({ monthlyLimitUsd: val }) });
+      const localVal = Number($('#bm-limit-amt')?.value || 0);
+      const valUsd = localAmountToUsd(localVal);
+      if (isNaN(localVal) || valUsd < 5) throw new Error(`Minimum monthly limit is ${formatLocalMoney(5)}`);
+      await resellerFetch('/billing/limit', { method: 'POST', body: JSON.stringify({ monthlyLimitUsd: valUsd }) });
       close();
-      setStatus(`Monthly usage limit updated to $${val.toFixed(2)}`, 'connected');
+      setStatus(`Monthly usage limit updated to ${formatLocalMoney(valUsd)}`, 'connected');
       await loadBillingOverview();
     },
   });
@@ -2485,7 +2504,10 @@ $('#bill-autotopup-toggle')?.addEventListener('change', async (e) => {
 });
 
 $('#bill-autotopup-btn')?.addEventListener('click', () => {
+  const { cur } = getLocalCurrencyInfo();
   const atu = window.__cachedBillingWallet?.autoTopUp || { enabled: false, thresholdUsd: 5, amountUsd: 10 };
+  const thrLocal = usdToLocalRounded(atu.thresholdUsd ?? 5);
+  const amtLocal = usdToLocalRounded(atu.amountUsd ?? 10);
   openBillModal({
     title: 'Automatic Top-Up Thresholds',
     submitLabel: 'Save Thresholds',
@@ -2495,17 +2517,17 @@ $('#bill-autotopup-btn')?.addEventListener('click', () => {
         <span>Enable Automatic Top-Up</span>
       </label>
       <div>
-        <label class="field-label" for="bm-atu-thr">When prepaid balance falls below (USD)</label>
-        <input type="number" min="1" step="1" class="input" id="bm-atu-thr" value="${escapeHtml(String(atu.thresholdUsd ?? 5))}" style="margin-bottom:0;" />
+        <label class="field-label" for="bm-atu-thr">When prepaid balance falls below (${escapeHtml(cur)})</label>
+        <input type="number" min="1" step="any" class="input" id="bm-atu-thr" value="${escapeHtml(String(thrLocal))}" style="margin-bottom:0;" />
       </div>
       <div>
-        <label class="field-label" for="bm-atu-amt">Automatically add (USD)</label>
-        <input type="number" min="5" step="1" class="input" id="bm-atu-amt" value="${escapeHtml(String(atu.amountUsd ?? 10))}" style="margin-bottom:0;" />
+        <label class="field-label" for="bm-atu-amt">Automatically add (${escapeHtml(cur)})</label>
+        <input type="number" min="1" step="any" class="input" id="bm-atu-amt" value="${escapeHtml(String(amtLocal))}" style="margin-bottom:0;" />
       </div>`,
     onSubmit: async (close) => {
       const enabled = Boolean($('#bm-atu-enabled')?.checked);
-      const thresholdUsd = Number($('#bm-atu-thr')?.value || 5);
-      const amountUsd = Number($('#bm-atu-amt')?.value || 10);
+      const thresholdUsd = localAmountToUsd(Number($('#bm-atu-thr')?.value || 0));
+      const amountUsd = localAmountToUsd(Number($('#bm-atu-amt')?.value || 0));
       await resellerFetch('/billing/auto-topup', {
         method: 'POST',
         body: JSON.stringify({ enabled, thresholdUsd, amountUsd }),
