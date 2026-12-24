@@ -2674,7 +2674,13 @@ const server = http.createServer(async (req, res) => {
       }
       const fullAddr = address.includes('@') ? address.toLowerCase() : `${address.toLowerCase()}@${domain.toLowerCase()}`;
       await recordResourceOwnership('mailboxes', fullAddr, gate.user, { name: fullAddr, plan: 'mailbox', amountUsd: pState.pricing.prices.mailbox, paymentRef: gate.payment?.reference });
-      return sendJson(res, 201, { created: true, id: createdAcc.id, address: fullAddr });
+      if (body.noReply) {
+        const latestState = await loadPlatformState();
+        if (!latestState.noReplyMailboxes) latestState.noReplyMailboxes = {};
+        latestState.noReplyMailboxes[fullAddr] = true;
+        await savePlatformState(latestState);
+      }
+      return sendJson(res, 201, { created: true, id: createdAcc.id, address: fullAddr, noReply: Boolean(body.noReply) });
     }
 
     const mailDelMatch = pathname.match(/^\/mail\/mailboxes\/(.+)$/);
@@ -3101,11 +3107,13 @@ const server = http.createServer(async (req, res) => {
       if (!email || !password) return sendJson(res, 400, { error: 'email and password required' });
       await userJmapSession(email, password);
       const state = await loadPlatformState();
-      const prof = state.mailProfiles?.[String(email).trim().toLowerCase()] || {};
+      const lowerEmail = String(email).trim().toLowerCase();
+      const prof = state.mailProfiles?.[lowerEmail] || {};
       return sendJson(res, 200, {
-        email: String(email).trim().toLowerCase(),
+        email: lowerEmail,
         displayName: prof.displayName || '',
         recoveryEmail: prof.recoveryEmail || '',
+        noReply: Boolean(state.noReplyMailboxes?.[lowerEmail]),
       });
     }
 
@@ -3138,8 +3146,18 @@ const server = http.createServer(async (req, res) => {
       const state = await loadPlatformState();
       if (!state.mailProfiles) state.mailProfiles = {};
       state.mailProfiles[email] = { displayName, recoveryEmail, updatedAt: new Date().toISOString() };
+      if (typeof body.noReply === 'boolean') {
+        if (!state.noReplyMailboxes) state.noReplyMailboxes = {};
+        state.noReplyMailboxes[email] = body.noReply;
+      }
       await savePlatformState(state);
-      return sendJson(res, 200, { saved: true, passwordChanged: Boolean(newPassword), displayName, recoveryEmail });
+      return sendJson(res, 200, {
+        saved: true,
+        passwordChanged: Boolean(newPassword),
+        displayName,
+        recoveryEmail,
+        noReply: Boolean(state.noReplyMailboxes?.[email]),
+      });
     }
 
     if (req.method === 'POST' && pathname === '/webmail/login') {
@@ -3182,11 +3200,18 @@ const server = http.createServer(async (req, res) => {
         ],
       ]);
       const vault = readRecallVault();
+      const pStateMsg = await loadPlatformState();
+      const noReplyMap = pStateMsg.noReplyMailboxes || {};
       const list = (responses[1]?.[1]?.list || []).map((m) => {
         const partId = m.textBody?.[0]?.partId;
         const htmlPartId = m.htmlBody?.[0]?.partId;
         const body = (partId && m.bodyValues?.[partId]?.value) || m.preview || '';
         const htmlBody = (htmlPartId && m.bodyValues?.[htmlPartId]?.value) || '';
+        const fromAddr = (m.from?.[0]?.email || '').toLowerCase();
+        const isNoReply = Boolean(
+          noReplyMap[fromAddr] ||
+          (body + ' ' + htmlBody).toLowerCase().includes('replies to this address are disabled'),
+        );
         const msgHdrs = Array.isArray(m.messageId) ? m.messageId : [];
         const vaultMatch = vault.items.find(
           (v) =>
@@ -3214,6 +3239,7 @@ const server = http.createServer(async (req, res) => {
             type: a.type || 'application/octet-stream',
             size: a.size || 0,
           })),
+          isNoReply,
           recallInfo: vaultMatch
             ? {
                 recallId: vaultMatch.id,
@@ -3231,6 +3257,17 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && pathname === '/webmail/send') {
       const { email, password, to, cc = '', bcc = '', subject, body, htmlBody = '', includeSignature = true, recallable = false, recallWindowHours = 0, recallMode = 'zero_cache', attachments = [], undoDelaySec = 0 } = await readBody(req);
       if (!email || !password || !to) return sendJson(res, 400, { error: 'email, password, and to are required' });
+      const nrCheckState = await loadPlatformState();
+      const nrMap = nrCheckState.noReplyMailboxes || {};
+      const allRecipCheck = [to, cc, bcc]
+        .join(',')
+        .split(',')
+        .map((a) => a.trim().toLowerCase())
+        .filter(Boolean);
+      const blockedNoReply = allRecipCheck.find((addr) => nrMap[addr]);
+      if (blockedNoReply) {
+        return sendJson(res, 403, { error: `Replies to ${blockedNoReply} are disabled (No-Reply mailbox).` });
+      }
       const delaySec = Math.max(0, Math.min(600, parseInt(undoDelaySec || '0', 10) || 0));
       const payload = { email, password, to, cc, bcc, subject, body, htmlBody, includeSignature, recallable, recallWindowHours, recallMode, attachments };
       if (delaySec > 0) {
@@ -3474,6 +3511,23 @@ const server = http.createServer(async (req, res) => {
 
       const ccList = String(cc || '').split(',').map((a) => a.trim()).filter(Boolean).map((a) => ({ email: a }));
       const bccList = String(bcc || '').split(',').map((a) => a.trim()).filter(Boolean).map((a) => ({ email: a }));
+      const pStateSend = await loadPlatformState();
+      const nrSendMap = pStateSend.noReplyMailboxes || {};
+      const blockedRecip = [...toList, ...ccList, ...bccList].find((r) => nrSendMap[String(r.email || '').toLowerCase()]);
+      if (blockedRecip) {
+        const err = new Error(`Replies to ${blockedRecip.email} are disabled (No-Reply mailbox).`);
+        err.status = 403;
+        throw err;
+      }
+      const senderNoReply = Boolean(nrSendMap[String(email).toLowerCase()]);
+      if (senderNoReply) {
+        const nrPlain = '\n\n---\nPlease do not reply to this email. Replies to this address are disabled and not monitored.';
+        const nrHtml = `<div style="margin-top:16px;padding:10px 14px;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;font-size:12px;color:#991b1b;"><strong>No-Reply Notice:</strong> Please do not reply to this email. Replies to this address are disabled and not monitored.</div>`;
+        outgoingBody = `${outgoingBody || ''}${nrPlain}`;
+        outgoingHtml = outgoingHtml
+          ? `${outgoingHtml}${nrHtml}`
+          : `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:14px;color:#0f172a;white-space:pre-wrap;">${escapeHtml(body || '')}</div>${nrHtml}`;
+      }
       const emailCreateObj = {
         mailboxIds: { [sentBox.id]: true },
         keywords: { $seen: true },

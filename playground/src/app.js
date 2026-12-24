@@ -5608,6 +5608,7 @@ emailDrawerSubmitBtn.addEventListener('click', async () => {
         displayName: emailDisplaynameInput.value.trim() || user,
         password,
         quotaBytes: quotaGb * 1024 * 1024 * 1024,
+        noReply: Boolean($('#email-noreply-checkbox')?.checked),
       }),
     });
 
@@ -5629,6 +5630,7 @@ emailDrawerSubmitBtn.addEventListener('click', async () => {
     emailUsernameInput.value = '';
     emailDisplaynameInput.value = '';
     emailPasswordInput.value = '';
+    if ($('#email-noreply-checkbox')) $('#email-noreply-checkbox').checked = false;
     closeEmailDrawer();
     setStatus(`Mailbox provisioned in Stalwart: ${address}`, 'connected');
   } catch (e) {
@@ -5935,6 +5937,7 @@ $('#wm-settings-btn')?.addEventListener('click', async () => {
     if ($('#wm-settings-name')) $('#wm-settings-name').value = p.displayName || '';
     if ($('#wm-settings-recovery')) $('#wm-settings-recovery').value = p.recoveryEmail || '';
     if ($('#wm-settings-new-pass')) $('#wm-settings-new-pass').value = '';
+    if ($('#wm-settings-noreply')) $('#wm-settings-noreply').checked = Boolean(p.noReply);
   } catch {}
   $('#wm-settings-modal-backdrop')?.classList.add('open');
 });
@@ -5945,12 +5948,13 @@ $('#wm-settings-save-btn')?.addEventListener('click', async () => {
   const displayName = ($('#wm-settings-name')?.value || '').trim();
   const recoveryEmail = ($('#wm-settings-recovery')?.value || '').trim().toLowerCase();
   const newPassword = $('#wm-settings-new-pass')?.value || '';
+  const noReply = Boolean($('#wm-settings-noreply')?.checked);
   const btn = $('#wm-settings-save-btn');
   btn.disabled = true;
   try {
     await resellerFetch('/webmail/profile', {
       method: 'POST',
-      body: JSON.stringify({ email: wmSession.email, password: wmSession.password, displayName, recoveryEmail, newPassword }),
+      body: JSON.stringify({ email: wmSession.email, password: wmSession.password, displayName, recoveryEmail, newPassword, noReply }),
     });
     if (newPassword) {
       wmSession.password = newPassword;
@@ -6374,9 +6378,16 @@ function renderWmReader(m) {
 
   const replyIconBtn = document.createElement('button');
   replyIconBtn.className = 'wm-tool-btn';
-  replyIconBtn.title = 'Reply';
-  replyIconBtn.textContent = '↩';
-  replyIconBtn.addEventListener('click', doReply);
+  if (m.isNoReply) {
+    replyIconBtn.title = 'Replies disabled (No-Reply mailbox)';
+    replyIconBtn.textContent = '🚫 No-Reply';
+    replyIconBtn.disabled = true;
+    replyIconBtn.style.cssText = 'font-size:11px; padding:3px 8px; color:#991b1b; background:#fef2f2; border:1px solid #fecaca; border-radius:999px; cursor:not-allowed;';
+  } else {
+    replyIconBtn.title = 'Reply';
+    replyIconBtn.textContent = '↩';
+    replyIconBtn.addEventListener('click', doReply);
+  }
 
   const isTrashFolder =
     activeFolder?.role === 'trash' ||
@@ -6409,8 +6420,7 @@ function renderWmReader(m) {
   const moreMenu = document.createElement('div');
   moreMenu.className = 'wm-more-menu';
   moreMenu.innerHTML = `
-    <button type="button" class="wm-more-item" data-act="reply">↩ Reply</button>
-    <button type="button" class="wm-more-item" data-act="reply-all">↩ Reply to all</button>
+    ${m.isNoReply ? '' : '<button type="button" class="wm-more-item" data-act="reply">↩ Reply</button><button type="button" class="wm-more-item" data-act="reply-all">↩ Reply to all</button>'}
     <button type="button" class="wm-more-item" data-act="forward">↪ Forward</button>
     <div class="wm-more-sep"></div>
     <button type="button" class="wm-more-item" data-act="delete">🗑️ ${isTrashFolder ? 'Delete Forever' : 'Delete'}</button>

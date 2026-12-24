@@ -5781,6 +5781,12 @@ YOUR_HOSTNAME</pre>
                 <button type="button" class="icon-btn pw-eye-btn" data-pw-target="wm-settings-new-pass" title="Show/hide password" style="position:absolute; right:4px; top:50%; transform:translateY(-50%); width:30px; height:30px; border:none; background:transparent; color:var(--text-secondary); cursor:pointer;"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
               </div>
             </div>
+            <div style="padding:10px 12px; background:#fef2f2; border:1px solid #fecaca; border-radius:8px;">
+              <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:600; color:#991b1b; cursor:pointer; margin:0;">
+                <input type="checkbox" id="wm-settings-noreply" />
+                <span>🚫 No-Reply Mode (Disable replies &amp; attach automatic Do-Not-Reply notice)</span>
+              </label>
+            </div>
             <div style="display:flex; justify-content:flex-end;">
               <button type="button" class="btn btn-primary btn-sm" id="wm-settings-save-btn">Save Profile &amp; Password</button>
             </div>
@@ -6819,6 +6825,12 @@ YOUR_HOSTNAME</pre>
               <option value="10 GB" selected>10 GB (Standard)</option>
               <option value="50 GB">50 GB (Pro)</option>
             </select>
+          </div>
+          <div class="form-group">
+            <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:600; color:var(--text-primary); cursor:pointer;">
+              <input type="checkbox" id="email-noreply-checkbox" />
+              <span>🚫 No-Reply Mailbox (block replies &amp; send Do-Not-Reply notice)</span>
+            </label>
           </div>
         </div>
 
