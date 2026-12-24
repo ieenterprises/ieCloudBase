@@ -2195,6 +2195,42 @@ async function loadBillingOverview() {
         });
       }
     }
+    const w = data.wallet || {};
+    if ($('#bill-credits-val')) {
+      $('#bill-credits-val').textContent = w.creditsUnlimited ? '∞ Unlimited (Admin)' : `$${Number(w.creditsUsd || 0).toFixed(2)}`;
+    }
+    if ($('#bill-add-funds-btn')) $('#bill-add-funds-btn').style.display = w.creditsUnlimited ? 'none' : 'inline-flex';
+    const usedUsd = Number(w.monthlyUsageUsd || 0);
+    const limUsd = Number(w.monthlyLimitUsd || 100);
+    const uPct = w.creditsUnlimited ? 0 : Math.min(100, Math.round((usedUsd / Math.max(1, limUsd)) * 100));
+    if ($('#bill-usage-val')) {
+      $('#bill-usage-val').innerHTML = w.creditsUnlimited
+        ? `$0.00 <span style="font-size:13px; font-weight:500; color:var(--text-muted);">· Exempt (Admin)</span>`
+        : `$${usedUsd.toFixed(2)} <span style="font-size:13px; font-weight:500; color:var(--text-muted);">/ $${limUsd.toFixed(2)} Limit</span>`;
+    }
+    if ($('#bill-usage-bar')) $('#bill-usage-bar').style.width = `${uPct}%`;
+    if ($('#bill-set-limit-btn')) $('#bill-set-limit-btn').style.display = w.creditsUnlimited ? 'none' : 'inline-flex';
+
+    const atu = w.autoTopUp || { enabled: false, thresholdUsd: 5, amountUsd: 10 };
+    if ($('#bill-autotopup-toggle')) $('#bill-autotopup-toggle').checked = Boolean(atu.enabled);
+    if ($('#bill-autotopup-state')) $('#bill-autotopup-state').textContent = atu.enabled ? 'ON' : 'OFF';
+    if ($('#bill-autotopup-desc')) {
+      $('#bill-autotopup-desc').textContent = atu.enabled
+        ? `Automatically adds $${Number(atu.amountUsd || 10).toFixed(2)} when your balance falls below $${Number(atu.thresholdUsd || 5).toFixed(2)}.`
+        : `Enable automatic top-up to add funds when your balance goes below $${Number(atu.thresholdUsd || 5).toFixed(2)}.`;
+    }
+    const inv = w.invoiceDetails || {};
+    if ($('#bill-invoice-box')) {
+      const addrLines = [inv.name, inv.address, [inv.city, inv.state, inv.postal].filter(Boolean).join(', '), inv.country].filter(Boolean);
+      $('#bill-invoice-box').innerHTML = `
+        <div style="font-weight:700; color:var(--text-primary);">${escapeHtml(addrLines[0] || platformCurrentUser?.name || 'Not set')}</div>
+        ${addrLines.slice(1).map((l) => `<div>${escapeHtml(l)}</div>`).join('')}
+        <div style="margin-top:6px;"><span style="color:var(--text-muted);">Invoice email:</span> ${escapeHtml(inv.email || platformCurrentUser?.email || '')}</div>
+        <div><span style="color:var(--text-muted);">Tax ID:</span> ${escapeHtml(inv.taxId || 'Not set')}</div>
+      `;
+    }
+    window.__cachedBillingWallet = w;
+
     const cardBox = $('#billing-saved-card-box');
     if (cardBox) {
       const sc = data.savedCard;
@@ -2265,15 +2301,170 @@ async function loadBillingOverview() {
       if ($('#acct-delete-btn')) $('#acct-delete-btn').style.display = platformCurrentUser.role === 'admin' ? 'none' : 'inline-flex';
     }
     const pays = data.payments || [];
-    if (payBox) {
-      payBox.innerHTML = pays.length
-        ? pays.map((p) => `<div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #f1f5f9;"><div><strong>${p.description || p.action}</strong> · <code>${p.reference}</code> · <span style="color:var(--text-muted);">${p.email}</span></div><div><strong>$${Number(p.amountUsd || 0).toFixed(2)}</strong> (${p.currencyCharged} ${Number(p.amountCharged || 0).toLocaleString()}) · ${new Date(p.createdAt).toLocaleString()}</div></div>`).join('')
-        : 'No Paystack payments recorded yet.';
-    }
+    window.__cachedBillingPayments = pays;
+    renderBillingHistoryTable(pays);
   } catch (e) {
     if (subsBox) subsBox.textContent = e.message;
   }
 }
+
+let activeBillHistFilter = 'all';
+function renderBillingHistoryTable(pays) {
+  const payBox = $('#billing-payments-list');
+  if (!payBox) return;
+  const list = (pays || []).filter((p) => {
+    if (activeBillHistFilter === 'all') return true;
+    const isTopup = String(p.action || '').toLowerCase() === 'topup';
+    return activeBillHistFilter === 'topup' ? isTopup : !isTopup;
+  });
+  if (!list.length) {
+    payBox.innerHTML = 'No billing history recorded yet.';
+    return;
+  }
+  payBox.innerHTML = `
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>CREATED</th>
+            <th>TYPE</th>
+            <th>PERIOD / DETAILS</th>
+            <th>AMOUNT</th>
+            <th>STATUS</th>
+            <th style="text-align:right;">ACTIONS</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${list.map((p) => {
+            const isTopup = String(p.action || '').toLowerCase() === 'topup';
+            const typeLbl = isTopup ? 'Top-up' : (p.description || p.action || 'Subscription');
+            const createdStr = p.createdAt ? new Date(p.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—';
+            const stBadge = p.status === 'success'
+              ? '<span class="badge badge-running">Paid</span>'
+              : `<span class="badge badge-stopped">${escapeHtml(p.status || 'pending')}</span>`;
+            return `
+              <tr>
+                <td>${escapeHtml(createdStr)}</td>
+                <td><strong>${escapeHtml(typeLbl)}</strong></td>
+                <td style="font-size:12px; color:var(--text-muted);"><code>${escapeHtml(p.reference || '—')}</code></td>
+                <td><strong>$${Number(p.amountUsd || 0).toFixed(2)}</strong></td>
+                <td>${stBadge}</td>
+                <td style="text-align:right;"><button type="button" class="btn btn-secondary btn-sm bill-view-inv-btn" data-ref="${escapeHtml(p.reference || '')}" style="padding:2px 10px; font-size:11.5px;">View</button></td>
+              </tr>`;
+          }).join('')}
+        </tbody>
+      </table>
+    </div>`;
+  payBox.querySelectorAll('.bill-view-inv-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const p = (window.__cachedBillingPayments || []).find((x) => x.reference === btn.dataset.ref);
+      if (!p) return;
+      const inv = window.__cachedBillingWallet?.invoiceDetails || {};
+      window.alert(
+        `ieCloudbase Receipt\n` +
+        `Reference: ${p.reference}\n` +
+        `Date: ${new Date(p.createdAt).toLocaleString()}\n` +
+        `Billed To: ${inv.name || p.email}\n` +
+        `${inv.address ? `Address: ${inv.address}\n` : ''}` +
+        `${inv.taxId ? `Tax ID: ${inv.taxId}\n` : ''}` +
+        `Description: ${p.description || p.action}\n` +
+        `Amount: $${Number(p.amountUsd || 0).toFixed(2)} USD (${p.currencyCharged} ${Number(p.amountCharged || 0).toLocaleString()})\n` +
+        `Status: ${p.status === 'success' ? 'Paid' : p.status}`
+      );
+    });
+  });
+}
+
+document.querySelectorAll('.bill-hist-pill').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    activeBillHistFilter = btn.dataset.type || 'all';
+    document.querySelectorAll('.bill-hist-pill').forEach((b) => {
+      b.className = b === btn ? 'btn btn-primary btn-sm bill-hist-pill' : 'btn btn-secondary btn-sm bill-hist-pill';
+    });
+    renderBillingHistoryTable(window.__cachedBillingPayments || []);
+  });
+});
+
+$('#bill-add-funds-btn')?.addEventListener('click', async () => {
+  const raw = window.prompt('Enter amount in USD to add to Prepaid Credits (e.g. 5, 10, 25, 50):', '10');
+  const amt = Number(raw);
+  if (!raw || isNaN(amt) || amt < 1) return;
+  try {
+    await promptPaystackPayment({ action: 'topup', amountUsd: amt, description: `Prepaid Credits Top-up ($${amt.toFixed(2)})` });
+    setStatus(`Added $${amt.toFixed(2)} to Prepaid Credits`, 'connected');
+    await loadBillingOverview();
+  } catch (e) {
+    if (e?.message !== 'Payment cancelled') setStatus(e.message, 'error');
+  }
+});
+
+$('#bill-set-limit-btn')?.addEventListener('click', async () => {
+  const cur = window.__cachedBillingWallet?.monthlyLimitUsd ?? 100;
+  const raw = window.prompt('Set Monthly Usage Spend Limit (USD):', String(cur));
+  const val = Number(raw);
+  if (!raw || isNaN(val) || val < 5) return;
+  try {
+    await resellerFetch('/billing/limit', { method: 'POST', body: JSON.stringify({ monthlyLimitUsd: val }) });
+    setStatus(`Monthly usage limit updated to $${val.toFixed(2)}`, 'connected');
+    await loadBillingOverview();
+  } catch (e) { setStatus(e.message, 'error'); }
+});
+
+$('#bill-autotopup-toggle')?.addEventListener('change', async (e) => {
+  const atu = window.__cachedBillingWallet?.autoTopUp || { thresholdUsd: 5, amountUsd: 10 };
+  try {
+    await resellerFetch('/billing/auto-topup', {
+      method: 'POST',
+      body: JSON.stringify({ enabled: e.target.checked, thresholdUsd: atu.thresholdUsd, amountUsd: atu.amountUsd }),
+    });
+    setStatus(`Automatic top-up turned ${e.target.checked ? 'ON' : 'OFF'}`, 'connected');
+    await loadBillingOverview();
+  } catch (err) { setStatus(err.message, 'error'); }
+});
+
+$('#bill-autotopup-btn')?.addEventListener('click', async () => {
+  const atu = window.__cachedBillingWallet?.autoTopUp || { enabled: false, thresholdUsd: 5, amountUsd: 10 };
+  const thrRaw = window.prompt('Trigger auto top-up when balance falls below (USD):', String(atu.thresholdUsd ?? 5));
+  if (!thrRaw || isNaN(Number(thrRaw))) return;
+  const amtRaw = window.prompt('Auto top-up amount (USD):', String(atu.amountUsd ?? 10));
+  if (!amtRaw || isNaN(Number(amtRaw))) return;
+  try {
+    await resellerFetch('/billing/auto-topup', {
+      method: 'POST',
+      body: JSON.stringify({ enabled: true, thresholdUsd: Number(thrRaw), amountUsd: Number(amtRaw) }),
+    });
+    setStatus('Automatic top-up thresholds updated', 'connected');
+    await loadBillingOverview();
+  } catch (err) { setStatus(err.message, 'error'); }
+});
+
+$('#bill-invoice-update-btn')?.addEventListener('click', async () => {
+  const inv = window.__cachedBillingWallet?.invoiceDetails || {};
+  const name = window.prompt('Billing / Company Name:', inv.name || platformCurrentUser?.name || '');
+  if (name === null) return;
+  const address = window.prompt('Street Address:', inv.address || '');
+  if (address === null) return;
+  const city = window.prompt('City:', inv.city || '');
+  if (city === null) return;
+  const state = window.prompt('State / Province:', inv.state || '');
+  if (state === null) return;
+  const postal = window.prompt('Postal Code:', inv.postal || '');
+  if (postal === null) return;
+  const country = window.prompt('Country Code (e.g. NG, US, GB):', inv.country || 'NG');
+  if (country === null) return;
+  const email = window.prompt('Invoice Email:', inv.email || platformCurrentUser?.email || '');
+  if (email === null) return;
+  const taxId = window.prompt('Tax ID (optional):', inv.taxId || '');
+  if (taxId === null) return;
+  try {
+    await resellerFetch('/billing/invoice-details', {
+      method: 'POST',
+      body: JSON.stringify({ name, address, city, state, postal, country, email, taxId }),
+    });
+    setStatus('Invoice details updated', 'connected');
+    await loadBillingOverview();
+  } catch (err) { setStatus(err.message, 'error'); }
+});
 
 $('#billing-refresh-btn')?.addEventListener('click', loadBillingOverview);
 document.querySelectorAll('.pw-eye-btn').forEach((btn) => {
@@ -2943,14 +3134,14 @@ async function runDeepInfraCatalogSearch() {
   }
   if (btn) { btn.disabled = true; btn.textContent = 'Searching...'; }
   box.style.display = 'block';
-  box.innerHTML = `<div style="font-size:12.5px; color:var(--text-muted);">Matched <strong>${localMatches.length}</strong> model(s) on ieCloudbase. Checking DeepInfra catalog...</div>`;
+  box.innerHTML = `<div style="font-size:12.5px; color:var(--text-muted);">Matched <strong>${localMatches.length}</strong> model(s) on ieCloudbase. Checking ieCloudbase Model Registry...</div>`;
   try {
     const data = await resellerFetch(`/ai/deepinfra/search?q=${encodeURIComponent(q)}`);
     const items = data.models || [];
     const newItems = items.filter((m) => !m.alreadyInstalled);
-    const headerHtml = `<div style="font-size:12px; color:var(--text-secondary); padding-bottom:8px; border-bottom:1px solid var(--border); margin-bottom:4px;"><strong>${localMatches.length}</strong> already on ieCloudbase (shown in table below) · <strong>${newItems.length}</strong> new model(s) available on DeepInfra</div>`;
+    const headerHtml = `<div style="font-size:12px; color:var(--text-secondary); padding-bottom:8px; border-bottom:1px solid var(--border); margin-bottom:4px;"><strong>${localMatches.length}</strong> already on ieCloudbase (shown in table below) · <strong>${newItems.length}</strong> new model(s) available in ieCloudbase Registry</div>`;
     if (!items.length) {
-      box.innerHTML = headerHtml + '<div style="font-size:12.5px; color:var(--text-muted); padding-top:6px;">No matching models found on DeepInfra.</div>';
+      box.innerHTML = headerHtml + '<div style="font-size:12.5px; color:var(--text-muted); padding-top:6px;">No matching models found in ieCloudbase Registry.</div>';
       return;
     }
     box.innerHTML = headerHtml + items.map((m) => {
@@ -2973,7 +3164,7 @@ async function runDeepInfraCatalogSearch() {
         pbtn.textContent = 'Pulling...';
         try {
           await resellerFetch('/ai/pull', { method: 'POST', body: JSON.stringify({ model, source: 'deepinfra' }) });
-          setStatus(`Pulled ${model} from DeepInfra into ieCloudbase`, 'connected');
+          setStatus(`Added ${model} to ieCloudbase`, 'connected');
           await loadAiModelsView();
           await runDeepInfraCatalogSearch();
         } catch (err) {

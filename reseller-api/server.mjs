@@ -1771,6 +1771,11 @@ const server = http.createServer(async (req, res) => {
           consumed: false,
           createdAt: new Date().toISOString(),
         };
+        if ((body.action || meta.action) === 'topup') {
+          const uTop = state.users.find((u) => u.id === user.id);
+          if (uTop) uTop.creditsUsd = Number((Number(uTop.creditsUsd || 0) + Number(pay.amountUsd || 0)).toFixed(2));
+          pay.consumed = true;
+        }
         state.payments.unshift(pay);
         if (state.payments.length > 500) state.payments = state.payments.slice(0, 500);
         await savePlatformState(state);
@@ -1825,13 +1830,35 @@ const server = http.createServer(async (req, res) => {
       if (!user) return sendJson(res, 401, { error: 'Sign in required' });
       const state = await loadPlatformState();
       const meRec = state.users.find((u) => u.id === user.id);
-      const maskedCard = meRec?.savedCard ? {
+      const maskCard = meRec?.savedCard ? {
         last4: meRec.savedCard.last4,
         brand: meRec.savedCard.brand,
         expMonth: meRec.savedCard.expMonth,
         expYear: meRec.savedCard.expYear,
         autoRenew: meRec.savedCard.autoRenew !== false,
       } : null;
+      const curMonth = new Date().toISOString().slice(0, 7);
+      const userPays = state.payments.filter((p) => p.userId === user.id && p.status === 'success');
+      const monthlyUsageUsd = user.role === 'admin'
+        ? 0
+        : userPays.filter((p) => String(p.createdAt || '').startsWith(curMonth) && p.action !== 'topup').reduce((s, p) => s + Number(p.amountUsd || 0), 0);
+      const walletInfo = {
+        creditsUsd: Number(meRec?.creditsUsd || 0),
+        creditsUnlimited: user.role === 'admin',
+        monthlyUsageUsd: Number(monthlyUsageUsd.toFixed(2)),
+        monthlyLimitUsd: Number(meRec?.monthlyLimitUsd ?? 100),
+        autoTopUp: meRec?.autoTopUp || { enabled: false, thresholdUsd: 5, amountUsd: 10 },
+        invoiceDetails: meRec?.invoiceDetails || {
+          name: meRec?.name || '',
+          address: '',
+          city: '',
+          state: '',
+          postal: '',
+          country: 'NG',
+          email: meRec?.email || user.email,
+          taxId: '',
+        },
+      };
       if (user.role === 'admin') {
         const activeSubs = state.subscriptions.filter((s) => s.status === 'active');
         const mrrUsd = activeSubs.reduce((sum, s) => sum + Number(s.amountUsd || 0), 0);
@@ -1853,7 +1880,8 @@ const server = http.createServer(async (req, res) => {
           payments: state.payments,
           subscriptions: state.subscriptions,
           pricing: state.pricing,
-          savedCard: maskedCard,
+          savedCard: maskCard,
+          wallet: walletInfo,
         });
       }
       return sendJson(res, 200, {
@@ -1861,8 +1889,59 @@ const server = http.createServer(async (req, res) => {
         payments: state.payments.filter((p) => p.userId === user.id),
         subscriptions: state.subscriptions.filter((s) => s.userId === user.id),
         pricing: state.pricing,
-        savedCard: maskedCard,
+        savedCard: maskCard,
+        wallet: walletInfo,
       });
+    }
+
+    if (req.method === 'POST' && pathname === '/billing/limit') {
+      const user = await getAuthUser(req);
+      if (!user) return sendJson(res, 401, { error: 'Sign in required' });
+      const body = await readBody(req);
+      const limit = Math.max(5, Number(body.monthlyLimitUsd || 100));
+      const state = await loadPlatformState();
+      const uRec = state.users.find((u) => u.id === user.id);
+      if (uRec) { uRec.monthlyLimitUsd = limit; await savePlatformState(state); }
+      return sendJson(res, 200, { ok: true, monthlyLimitUsd: limit });
+    }
+
+    if (req.method === 'POST' && pathname === '/billing/auto-topup') {
+      const user = await getAuthUser(req);
+      if (!user) return sendJson(res, 401, { error: 'Sign in required' });
+      const body = await readBody(req);
+      const state = await loadPlatformState();
+      const uRec = state.users.find((u) => u.id === user.id);
+      if (uRec) {
+        uRec.autoTopUp = {
+          enabled: Boolean(body.enabled),
+          thresholdUsd: Math.max(1, Number(body.thresholdUsd ?? uRec.autoTopUp?.thresholdUsd ?? 5)),
+          amountUsd: Math.max(5, Number(body.amountUsd ?? uRec.autoTopUp?.amountUsd ?? 10)),
+        };
+        await savePlatformState(state);
+      }
+      return sendJson(res, 200, { ok: true, autoTopUp: uRec?.autoTopUp });
+    }
+
+    if (req.method === 'POST' && pathname === '/billing/invoice-details') {
+      const user = await getAuthUser(req);
+      if (!user) return sendJson(res, 401, { error: 'Sign in required' });
+      const body = await readBody(req);
+      const state = await loadPlatformState();
+      const uRec = state.users.find((u) => u.id === user.id);
+      if (uRec) {
+        uRec.invoiceDetails = {
+          name: String(body.name || '').trim(),
+          address: String(body.address || '').trim(),
+          city: String(body.city || '').trim(),
+          state: String(body.state || '').trim(),
+          postal: String(body.postal || '').trim(),
+          country: String(body.country || 'NG').trim(),
+          email: String(body.email || user.email).trim(),
+          taxId: String(body.taxId || '').trim(),
+        };
+        await savePlatformState(state);
+      }
+      return sendJson(res, 200, { ok: true, invoiceDetails: uRec?.invoiceDetails });
     }
 
     if (req.method === 'PUT' && pathname === '/billing/pricing') {
@@ -4666,7 +4745,7 @@ const server = http.createServer(async (req, res) => {
           });
         return sendJson(res, 200, { query: q, models: matched });
       } catch (e) {
-        return sendJson(res, 502, { error: `DeepInfra search failed: ${e.message}` });
+        return sendJson(res, 502, { error: `Model registry search failed: ${e.message}` });
       }
     }
 
@@ -4873,7 +4952,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && pathname === '/ai/pull') {
       const authUser = await getAuthUser(req);
       if (!authUser) return sendJson(res, 401, { error: 'Sign in required' });
-      if (authUser.role !== 'admin') return sendJson(res, 403, { error: 'Only Admin can pull new AI models from DeepInfra' });
+      if (authUser.role !== 'admin') return sendJson(res, 403, { error: 'Only Admin can pull new AI models' });
       const body = await readBody(req);
       const model = String(body.model || '').trim();
       if (!model) return sendJson(res, 400, { error: 'Model name is required' });

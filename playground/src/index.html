@@ -6170,6 +6170,47 @@ YOUR_HOSTNAME</pre>
           <div id="billing-plans-grid" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:12px;"></div>
         </div>
 
+        <div id="billing-wallet-grid" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(290px, 1fr)); gap:14px; margin-bottom:16px;">
+          <div class="dom-card">
+            <div style="font-size:11.5px; color:var(--text-muted); font-weight:700; text-transform:uppercase;">Prepaid Credits</div>
+            <div id="bill-credits-val" style="font-size:26px; font-weight:800; color:#047857; margin:8px 0 12px;">$0.00</div>
+            <div style="display:flex; justify-content:flex-end;">
+              <button type="button" class="btn btn-primary btn-sm" id="bill-add-funds-btn">+ Add Funds</button>
+            </div>
+          </div>
+
+          <div class="dom-card">
+            <div style="font-size:11.5px; color:var(--text-muted); font-weight:700; text-transform:uppercase;">Monthly Usage</div>
+            <div id="bill-usage-val" style="font-size:22px; font-weight:800; margin:8px 0 8px;">$0.00 <span style="font-size:13px; font-weight:500; color:var(--text-muted);">/ $100.00 Limit</span></div>
+            <div style="height:6px; background:#e2e8f0; border-radius:999px; overflow:hidden; margin-bottom:10px;"><div id="bill-usage-bar" style="height:100%; width:0%; background:#2563eb;"></div></div>
+            <div style="display:flex; justify-content:flex-end;">
+              <button type="button" class="btn btn-secondary btn-sm" id="bill-set-limit-btn">Set Limit</button>
+            </div>
+          </div>
+
+          <div class="dom-card">
+            <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:6px;">
+              <span style="font-size:11.5px; color:var(--text-muted); font-weight:700; text-transform:uppercase;">Automatic Top-Up</span>
+              <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:700; cursor:pointer;">
+                <input type="checkbox" id="bill-autotopup-toggle" />
+                <span id="bill-autotopup-state">OFF</span>
+              </label>
+            </div>
+            <p id="bill-autotopup-desc" style="margin:4px 0 12px; font-size:12.5px; color:var(--text-secondary);">Enable automatic top-up to add funds when your balance goes below $5.00.</p>
+            <div style="display:flex; justify-content:flex-end;">
+              <button type="button" class="btn btn-secondary btn-sm" id="bill-autotopup-btn">Update Thresholds</button>
+            </div>
+          </div>
+
+          <div class="dom-card">
+            <div style="font-size:11.5px; color:var(--text-muted); font-weight:700; text-transform:uppercase; margin-bottom:6px;">Invoice Details</div>
+            <div id="bill-invoice-box" style="font-size:12.5px; color:var(--text-secondary); line-height:1.5; margin-bottom:10px;">Loading invoice details...</div>
+            <div style="display:flex; justify-content:flex-end;">
+              <button type="button" class="btn btn-secondary btn-sm" id="bill-invoice-update-btn">Update</button>
+            </div>
+          </div>
+        </div>
+
         <div class="dom-card" style="margin-bottom:16px;">
           <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:8px;">
             <div>
@@ -6187,7 +6228,14 @@ YOUR_HOSTNAME</pre>
         </div>
 
         <div class="dom-card" style="margin-bottom:16px;">
-          <h3 style="margin:0 0 10px; font-size:15px;">Paystack Payment History</h3>
+          <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+            <h3 style="margin:0; font-size:15px;">Billing History</h3>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;" id="bill-history-filters">
+              <button type="button" class="btn btn-primary btn-sm bill-hist-pill" data-type="all">All</button>
+              <button type="button" class="btn btn-secondary btn-sm bill-hist-pill" data-type="topup">Top-up</button>
+              <button type="button" class="btn btn-secondary btn-sm bill-hist-pill" data-type="subscription">Subscription</button>
+            </div>
+          </div>
           <div id="billing-payments-list" style="font-size:13px; color:var(--text-secondary);">Loading payments...</div>
         </div>
 
