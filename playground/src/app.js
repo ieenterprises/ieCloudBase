@@ -2693,9 +2693,9 @@ function applyDashboardData(d) {
   }
 }
 
-const DASH_MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const DASH_MONTH_FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-let dashCalViewYear = new Date().getFullYear();
+var DASH_MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+var DASH_MONTH_FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+var dashCalViewYear = new Date().getFullYear();
 
 function updateDashCalLabel(ym) {
   const [y, m] = String(ym || '').split('-').map(Number);
