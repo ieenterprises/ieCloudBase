@@ -5754,106 +5754,57 @@ YOUR_HOSTNAME</pre>
           </div>
         </div>
       </div>
-    </section>
 
-    <!-- MODAL: WEBMAIL SETTINGS (PROFILE, PASSWORD, SIGNATURE & CONTACT GROUPS) -->
-    <div class="drawer-backdrop" id="wm-settings-modal-backdrop" style="align-items:center; justify-content:center;">
-      <div style="background:#ffffff; border:1px solid var(--border); border-radius:12px; width:520px; max-width:94vw; box-shadow:0 20px 50px rgba(15,23,42,0.18); overflow:hidden;">
-        <div style="padding:18px 24px 14px; border-bottom:1px solid #f1f5f9; display:flex; align-items:center; justify-content:space-between;">
-          <h2 style="margin:0; font-size:18px; font-weight:700;">Mail Settings</h2>
-          <button type="button" class="icon-btn" id="wm-settings-modal-close">✕</button>
-        </div>
-        <div style="padding:18px 24px; display:flex; flex-direction:column; gap:14px; max-height:76vh; overflow-y:auto;">
-          <div style="background:#f8fafc; border:1px solid var(--border); border-radius:10px; padding:14px; display:flex; flex-direction:column; gap:10px;">
-            <strong style="font-size:13.5px;">Profile &amp; Mailbox Password</strong>
+      <!-- FULL-PAGE MAIL SETTINGS (Profile & Password, Business Signature, Contact Groups) -->
+      <div id="wm-settings-page" class="page-body" style="display:none; max-width:920px;">
+        <div class="page-header" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; margin-bottom:16px;">
+          <div style="display:flex; align-items:center; gap:12px;">
+            <button type="button" class="btn btn-secondary btn-sm" id="wm-settings-back-btn">← Back to Mail</button>
             <div>
-              <label class="field-label" for="wm-settings-name">Display Name</label>
-              <input type="text" class="input" id="wm-settings-name" placeholder="Your full name" style="margin-bottom:0;" />
-            </div>
-            <div>
-              <label class="field-label" for="wm-settings-recovery">Recovery Email (for Forgot Password)</label>
-              <input type="email" class="input" id="wm-settings-recovery" placeholder="e.g. you@gmail.com" style="margin-bottom:0;" />
-            </div>
-            <div>
-              <label class="field-label" for="wm-settings-new-pass">New Mailbox Password (optional)</label>
-              <div style="position:relative;">
-                <input type="password" class="input" id="wm-settings-new-pass" placeholder="Leave blank to keep current" style="margin-bottom:0; padding-right:38px;" />
-                <button type="button" class="icon-btn pw-eye-btn" data-pw-target="wm-settings-new-pass" title="Show/hide password" style="position:absolute; right:4px; top:50%; transform:translateY(-50%); width:30px; height:30px; border:none; background:transparent; color:var(--text-secondary); cursor:pointer;"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
-              </div>
-            </div>
-            <div style="padding:10px 12px; background:#fef2f2; border:1px solid #fecaca; border-radius:8px;">
-              <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:600; color:#991b1b; cursor:pointer; margin:0;">
-                <input type="checkbox" id="wm-settings-noreply" />
-                <span>🚫 No-Reply Mode (Disable replies &amp; attach automatic Do-Not-Reply notice)</span>
-              </label>
-            </div>
-            <div style="display:flex; justify-content:flex-end;">
-              <button type="button" class="btn btn-primary btn-sm" id="wm-settings-save-btn">Save Profile &amp; Password</button>
+              <h1 style="margin:0; font-size:21px;">Mail Settings</h1>
+              <p style="margin:2px 0 0; font-size:12.5px; color:var(--text-secondary);">Manage your mailbox profile, password, No-Reply mode, business signature, and contact groups.</p>
             </div>
           </div>
+        </div>
 
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
-            <button type="button" class="btn btn-secondary" id="wm-signature-btn" style="justify-content:center;">🏢 Business Signature</button>
-            <button type="button" class="btn btn-secondary" id="wm-contact-groups-btn" style="justify-content:center;">👥 Contact Groups</button>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:16px;" id="wm-settings-tabs">
+          <button type="button" class="btn btn-primary btn-sm wm-settings-tab-btn" data-wmstab="profile">Profile &amp; Mailbox Password</button>
+          <button type="button" class="btn btn-secondary btn-sm wm-settings-tab-btn" data-wmstab="signature">Business Signature</button>
+          <button type="button" class="btn btn-secondary btn-sm wm-settings-tab-btn" data-wmstab="groups">Contact Groups</button>
+        </div>
+
+        <!-- Tab 1: Profile & Mailbox Password -->
+        <div id="wm-stab-profile" class="dom-card" style="display:flex; flex-direction:column; gap:12px;">
+          <h3 style="margin:0; font-size:15.5px;">Profile &amp; Mailbox Password</h3>
+          <div>
+            <label class="field-label" for="wm-settings-name">Display Name</label>
+            <input type="text" class="input" id="wm-settings-name" placeholder="Your full name" style="margin-bottom:0;" />
           </div>
-        </div>
-        <div style="padding:12px 24px 16px; border-top:1px solid #f1f5f9; display:flex; justify-content:flex-end;">
-          <button type="button" class="btn btn-secondary" id="wm-settings-modal-done">Close</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- MODAL: WEBMAIL PASSWORD RESET (FROM RECOVERY EMAIL LINK) -->
-    <div class="drawer-backdrop" id="wm-reset-modal-backdrop" style="align-items:center; justify-content:center; z-index:2600;">
-      <div style="background:#ffffff; border:1px solid var(--border); border-radius:12px; width:420px; max-width:94vw; box-shadow:0 20px 50px rgba(15,23,42,0.22); overflow:hidden;">
-        <div style="padding:18px 22px 14px; border-bottom:1px solid #f1f5f9; display:flex; align-items:center; justify-content:space-between;">
-          <h2 style="margin:0; font-size:17px; font-weight:700;">Reset Mailbox Password</h2>
-          <button type="button" class="icon-btn" id="wm-reset-modal-close">✕</button>
-        </div>
-        <div style="padding:18px 22px; display:flex; flex-direction:column; gap:10px;">
-          <label class="field-label" for="wm-reset-new-pass">New Mailbox Password</label>
-          <div style="position:relative;">
-            <input type="password" class="input" id="wm-reset-new-pass" placeholder="At least 6 characters" style="margin-bottom:0; padding-right:38px;" />
-            <button type="button" class="icon-btn pw-eye-btn" data-pw-target="wm-reset-new-pass" title="Show/hide password" style="position:absolute; right:4px; top:50%; transform:translateY(-50%); width:30px; height:30px; border:none; background:transparent; color:var(--text-secondary); cursor:pointer;"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
+          <div>
+            <label class="field-label" for="wm-settings-recovery">Recovery Email (for Forgot Password)</label>
+            <input type="email" class="input" id="wm-settings-recovery" placeholder="e.g. you@gmail.com" style="margin-bottom:0;" />
           </div>
-          <div id="wm-reset-msg" style="display:none; font-size:12px; padding:8px 10px; border-radius:8px;"></div>
-          <button type="button" class="btn btn-primary" id="wm-reset-save-btn">Update Mailbox Password</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- MODAL: PERSONAL CONTACT GROUPS (WEBMAIL) -->
-    <div class="drawer-backdrop" id="wm-contact-groups-modal-backdrop" style="align-items:center; justify-content:center;">
-      <div style="background:#ffffff; border:1px solid var(--border); border-radius:12px; width:500px; max-width:94vw; box-shadow:0 20px 50px rgba(15,23,42,0.18); overflow:hidden;">
-        <div style="padding:20px 24px 14px; border-bottom:1px solid #f1f5f9; display:flex; align-items:center; justify-content:space-between;">
-          <h2 style="margin:0; font-size:18px; font-weight:700;">Contact Groups</h2>
-          <button type="button" class="icon-btn" id="wm-cg-modal-close">✕</button>
-        </div>
-        <div style="padding:18px 24px; display:flex; flex-direction:column; gap:14px; max-height:72vh; overflow-y:auto;">
-          <p style="margin:0; font-size:12.5px; color:var(--text-secondary);">Create personal contact lists (like Gmail labels) to quickly fill multiple recipients in <strong>+ Compose</strong>.</p>
-          <div style="background:#f8fafc; border:1px solid var(--border); border-radius:8px; padding:12px; display:flex; flex-direction:column; gap:8px;">
-            <input type="text" class="input" id="wm-cg-name-input" placeholder="Group name (e.g. Family, Project Team)" style="margin-bottom:0;" />
-            <input type="text" class="input" id="wm-cg-members-input" placeholder="Member emails, comma-separated (e.g. a@gmail.com, b@iecloudbase.com)" style="margin-bottom:0;" />
-            <div style="display:flex; justify-content:flex-end;">
-              <button type="button" class="btn btn-primary btn-sm" id="wm-cg-save-btn">+ Save Contact Group</button>
+          <div>
+            <label class="field-label" for="wm-settings-new-pass">New Mailbox Password (optional)</label>
+            <div style="position:relative;">
+              <input type="password" class="input" id="wm-settings-new-pass" placeholder="Leave blank to keep current" style="margin-bottom:0; padding-right:38px;" />
+              <button type="button" class="icon-btn pw-eye-btn" data-pw-target="wm-settings-new-pass" title="Show/hide password" style="position:absolute; right:4px; top:50%; transform:translateY(-50%); width:30px; height:30px; border:none; background:transparent; color:var(--text-secondary); cursor:pointer;"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
             </div>
           </div>
-          <div id="wm-cg-list" style="display:flex; flex-direction:column; gap:8px;"></div>
+          <div style="padding:10px 12px; background:#fef2f2; border:1px solid #fecaca; border-radius:8px;">
+            <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; font-weight:600; color:#991b1b; cursor:pointer; margin:0;">
+              <input type="checkbox" id="wm-settings-noreply" />
+              <span>🚫 No-Reply Mode (Disable replies &amp; attach automatic Do-Not-Reply notice)</span>
+            </label>
+          </div>
+          <div style="display:flex; justify-content:flex-end;">
+            <button type="button" class="btn btn-primary btn-sm" id="wm-settings-save-btn">Save Profile &amp; Password</button>
+          </div>
         </div>
-        <div style="padding:12px 24px 16px; border-top:1px solid #f1f5f9; display:flex; justify-content:flex-end;">
-          <button type="button" class="btn btn-secondary" id="wm-cg-modal-done">Done</button>
-        </div>
-      </div>
-    </div>
 
-    <!-- MODAL: BUSINESS PORTFOLIO & EMAIL SIGNATURE -->
-    <div class="drawer-backdrop" id="wm-signature-modal-backdrop" style="align-items:center; justify-content:center;">
-      <div style="background:#ffffff; border:1px solid var(--border); border-radius:12px; width:540px; max-width:94vw; box-shadow:0 20px 50px rgba(15,23,42,0.18); overflow:hidden;">
-        <div style="padding:18px 24px 14px; border-bottom:1px solid #f1f5f9; display:flex; align-items:center; justify-content:space-between;">
-          <h2 style="margin:0; font-size:17px; font-weight:700;">Business Portfolio &amp; Signature</h2>
-          <button type="button" class="icon-btn" id="wm-sig-modal-close">✕</button>
-        </div>
-        <div style="padding:18px 24px; display:flex; flex-direction:column; gap:12px; max-height:74vh; overflow-y:auto;">
+        <!-- Tab 2: Business Signature -->
+        <div id="wm-stab-signature" class="dom-card" style="display:none; flex-direction:column; gap:12px;">
+          <h3 style="margin:0; font-size:15.5px;">Business Portfolio &amp; Signature</h3>
           <label style="display:flex; align-items:center; gap:8px; font-size:13px; font-weight:600; cursor:pointer;">
             <input type="checkbox" id="wm-sig-enabled" />
             <span>Automatically append Business Signature &amp; Logo to outgoing emails</span>
@@ -5894,10 +5845,44 @@ YOUR_HOSTNAME</pre>
             <div style="font-size:11px; font-weight:700; color:var(--text-muted); text-transform:uppercase; margin-bottom:8px;">Signature Preview</div>
             <div id="wm-sig-preview"></div>
           </div>
+          <div style="display:flex; justify-content:flex-end;">
+            <button type="button" class="btn btn-primary btn-sm" id="wm-sig-save-btn">Save Signature</button>
+          </div>
         </div>
-        <div style="padding:12px 24px 16px; border-top:1px solid #f1f5f9; display:flex; justify-content:flex-end; gap:8px;">
-          <button type="button" class="btn btn-secondary" id="wm-sig-cancel-btn">Cancel</button>
-          <button type="button" class="btn btn-primary" id="wm-sig-save-btn">Save Signature</button>
+
+        <!-- Tab 3: Contact Groups -->
+        <div id="wm-stab-groups" class="dom-card" style="display:none; flex-direction:column; gap:14px;">
+          <div>
+            <h3 style="margin:0 0 4px; font-size:15.5px;">Contact Groups</h3>
+            <p style="margin:0; font-size:12.5px; color:var(--text-secondary);">Create personal contact lists (like Gmail labels) to quickly fill multiple recipients in <strong>+ Compose</strong>.</p>
+          </div>
+          <div style="background:#f8fafc; border:1px solid var(--border); border-radius:8px; padding:12px; display:flex; flex-direction:column; gap:8px;">
+            <input type="text" class="input" id="wm-cg-name-input" placeholder="Group name (e.g. Family, Project Team)" style="margin-bottom:0;" />
+            <input type="text" class="input" id="wm-cg-members-input" placeholder="Member emails, comma-separated (e.g. a@gmail.com, b@iecloudbase.com)" style="margin-bottom:0;" />
+            <div style="display:flex; justify-content:flex-end;">
+              <button type="button" class="btn btn-primary btn-sm" id="wm-cg-save-btn">+ Save Contact Group</button>
+            </div>
+          </div>
+          <div id="wm-cg-list" style="display:flex; flex-direction:column; gap:8px;"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- MODAL: WEBMAIL PASSWORD RESET (FROM RECOVERY EMAIL LINK) -->
+    <div class="drawer-backdrop" id="wm-reset-modal-backdrop" style="align-items:center; justify-content:center; z-index:2600;">
+      <div style="background:#ffffff; border:1px solid var(--border); border-radius:12px; width:420px; max-width:94vw; box-shadow:0 20px 50px rgba(15,23,42,0.22); overflow:hidden;">
+        <div style="padding:18px 22px 14px; border-bottom:1px solid #f1f5f9; display:flex; align-items:center; justify-content:space-between;">
+          <h2 style="margin:0; font-size:17px; font-weight:700;">Reset Mailbox Password</h2>
+          <button type="button" class="icon-btn" id="wm-reset-modal-close">✕</button>
+        </div>
+        <div style="padding:18px 22px; display:flex; flex-direction:column; gap:10px;">
+          <label class="field-label" for="wm-reset-new-pass">New Mailbox Password</label>
+          <div style="position:relative;">
+            <input type="password" class="input" id="wm-reset-new-pass" placeholder="At least 6 characters" style="margin-bottom:0; padding-right:38px;" />
+            <button type="button" class="icon-btn pw-eye-btn" data-pw-target="wm-reset-new-pass" title="Show/hide password" style="position:absolute; right:4px; top:50%; transform:translateY(-50%); width:30px; height:30px; border:none; background:transparent; color:var(--text-secondary); cursor:pointer;"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
+          </div>
+          <div id="wm-reset-msg" style="display:none; font-size:12px; padding:8px 10px; border-radius:8px;"></div>
+          <button type="button" class="btn btn-primary" id="wm-reset-save-btn">Update Mailbox Password</button>
         </div>
       </div>
     </div>

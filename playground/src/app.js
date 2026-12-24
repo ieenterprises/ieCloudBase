@@ -6273,8 +6273,36 @@ $('#wm-forgot-send-btn')?.addEventListener('click', async () => {
   });
 })();
 
-$('#wm-settings-btn')?.addEventListener('click', async () => {
+function switchWmSettingsTab(tab = 'profile') {
+  ['profile', 'signature', 'groups'].forEach((t) => {
+    const el = $(`#wm-stab-${t}`);
+    if (el) el.style.display = t === tab ? 'flex' : 'none';
+  });
+  document.querySelectorAll('.wm-settings-tab-btn').forEach((b) => {
+    b.className = b.dataset.wmstab === tab
+      ? 'btn btn-primary btn-sm wm-settings-tab-btn'
+      : 'btn btn-secondary btn-sm wm-settings-tab-btn';
+  });
+  if (tab === 'signature') {
+    if ($('#wm-sig-enabled')) $('#wm-sig-enabled').checked = Boolean(wmBusinessSignature.enabled);
+    if ($('#wm-sig-fullname')) $('#wm-sig-fullname').value = wmBusinessSignature.fullName || '';
+    if ($('#wm-sig-title')) $('#wm-sig-title').value = wmBusinessSignature.jobTitle || '';
+    if ($('#wm-sig-company')) $('#wm-sig-company').value = wmBusinessSignature.company || '';
+    if ($('#wm-sig-phone')) $('#wm-sig-phone').value = wmBusinessSignature.phone || '';
+    if ($('#wm-sig-website')) $('#wm-sig-website').value = wmBusinessSignature.website || '';
+    wmSigDraftLogo = wmBusinessSignature.logoDataUrl || '';
+    if ($('#wm-sig-logo-clear-btn')) $('#wm-sig-logo-clear-btn').style.display = wmSigDraftLogo ? 'inline-flex' : 'none';
+    renderWmSigModalPreview();
+  } else if (tab === 'groups') {
+    loadWmContactGroups();
+  }
+}
+
+async function openWmSettingsPage(tab = 'profile') {
   if (!wmSession) return;
+  if ($('#wm-app-screen')) $('#wm-app-screen').style.display = 'none';
+  if ($('#wm-settings-page')) $('#wm-settings-page').style.display = 'block';
+  switchWmSettingsTab(tab);
   try {
     const p = await resellerFetch('/webmail/profile/get', {
       method: 'POST',
@@ -6285,10 +6313,16 @@ $('#wm-settings-btn')?.addEventListener('click', async () => {
     if ($('#wm-settings-new-pass')) $('#wm-settings-new-pass').value = '';
     if ($('#wm-settings-noreply')) $('#wm-settings-noreply').checked = Boolean(p.noReply);
   } catch {}
-  $('#wm-settings-modal-backdrop')?.classList.add('open');
+}
+
+$('#wm-settings-btn')?.addEventListener('click', () => openWmSettingsPage('profile'));
+$('#wm-settings-back-btn')?.addEventListener('click', () => {
+  if ($('#wm-settings-page')) $('#wm-settings-page').style.display = 'none';
+  if ($('#wm-app-screen')) $('#wm-app-screen').style.display = '';
 });
-$('#wm-settings-modal-close')?.addEventListener('click', () => $('#wm-settings-modal-backdrop')?.classList.remove('open'));
-$('#wm-settings-modal-done')?.addEventListener('click', () => $('#wm-settings-modal-backdrop')?.classList.remove('open'));
+document.querySelectorAll('.wm-settings-tab-btn').forEach((btn) => {
+  btn.addEventListener('click', () => switchWmSettingsTab(btn.dataset.wmstab || 'profile'));
+});
 $('#wm-settings-save-btn')?.addEventListener('click', async () => {
   if (!wmSession) return;
   const displayName = ($('#wm-settings-name')?.value || '').trim();
@@ -7010,7 +7044,7 @@ $('#wm-compose-confidential-btn')?.addEventListener('click', () => {
 });
 $('#wm-compose-sig-toggle-btn')?.addEventListener('click', () => {
   if (!wmBusinessSignature?.fullName && !wmBusinessSignature?.company && !wmBusinessSignature?.logoDataUrl) {
-    $('#wm-signature-btn')?.click();
+    openWmSettingsPage('signature');
     return;
   }
   wmComposeIncludeSig = !wmComposeIncludeSig;
@@ -7072,19 +7106,7 @@ function renderWmSigModalPreview() {
   box.innerHTML = renderSignatureHtml(sig) || '<span style="font-size:12px; color:var(--text-muted);">Fill in your name, title, company, or upload a logo to preview.</span>';
 }
 
-$('#wm-signature-btn')?.addEventListener('click', () => {
-  $('#wm-settings-modal-backdrop')?.classList.remove('open');
-  if ($('#wm-sig-enabled')) $('#wm-sig-enabled').checked = Boolean(wmBusinessSignature.enabled);
-  if ($('#wm-sig-fullname')) $('#wm-sig-fullname').value = wmBusinessSignature.fullName || '';
-  if ($('#wm-sig-title')) $('#wm-sig-title').value = wmBusinessSignature.jobTitle || '';
-  if ($('#wm-sig-company')) $('#wm-sig-company').value = wmBusinessSignature.company || '';
-  if ($('#wm-sig-phone')) $('#wm-sig-phone').value = wmBusinessSignature.phone || '';
-  if ($('#wm-sig-website')) $('#wm-sig-website').value = wmBusinessSignature.website || '';
-  wmSigDraftLogo = wmBusinessSignature.logoDataUrl || '';
-  if ($('#wm-sig-logo-clear-btn')) $('#wm-sig-logo-clear-btn').style.display = wmSigDraftLogo ? 'inline-flex' : 'none';
-  renderWmSigModalPreview();
-  $('#wm-signature-modal-backdrop')?.classList.add('open');
-});
+$('#wm-signature-btn')?.addEventListener('click', () => openWmSettingsPage('signature'));
 ['#wm-sig-fullname', '#wm-sig-title', '#wm-sig-company', '#wm-sig-phone', '#wm-sig-website'].forEach((sel) => {
   $(sel)?.addEventListener('input', renderWmSigModalPreview);
 });
@@ -10560,11 +10582,7 @@ function renderWmContactGroupsList() {
   });
 }
 
-$('#wm-contact-groups-btn')?.addEventListener('click', async () => {
-  $('#wm-settings-modal-backdrop')?.classList.remove('open');
-  await loadWmContactGroups();
-  $('#wm-contact-groups-modal-backdrop')?.classList.add('open');
-});
+$('#wm-contact-groups-btn')?.addEventListener('click', () => openWmSettingsPage('groups'));
 $('#wm-cg-modal-close')?.addEventListener('click', () => $('#wm-contact-groups-modal-backdrop')?.classList.remove('open'));
 $('#wm-cg-modal-done')?.addEventListener('click', () => $('#wm-contact-groups-modal-backdrop')?.classList.remove('open'));
 $('#wm-cg-save-btn')?.addEventListener('click', async () => {
