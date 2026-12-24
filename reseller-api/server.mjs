@@ -3983,12 +3983,16 @@ const server = http.createServer(async (req, res) => {
       bm.weightedTokens += weighted;
       const dayKey = new Date().toISOString().slice(0, 10);
       if (!det.byDate) det.byDate = {};
-      const bd = det.byDate[dayKey] || (det.byDate[dayKey] = { requests: 0, weightedTokens: 0, byModel: {} });
+      const bd = det.byDate[dayKey] || (det.byDate[dayKey] = { requests: 0, inputTokens: 0, outputTokens: 0, weightedTokens: 0, byModel: {} });
       bd.requests += 1;
+      bd.inputTokens = Number(bd.inputTokens || 0) + rawIn;
+      bd.outputTokens = Number(bd.outputTokens || 0) + rawOut;
       bd.weightedTokens += weighted;
       if (!bd.byModel) bd.byModel = {};
-      const bdm = bd.byModel[mKey] || (bd.byModel[mKey] = { requests: 0, weightedTokens: 0 });
+      const bdm = bd.byModel[mKey] || (bd.byModel[mKey] = { requests: 0, inputTokens: 0, outputTokens: 0, weightedTokens: 0 });
       bdm.requests += 1;
+      bdm.inputTokens = Number(bdm.inputTokens || 0) + rawIn;
+      bdm.outputTokens = Number(bdm.outputTokens || 0) + rawOut;
       bdm.weightedTokens += weighted;
     }
 
@@ -4775,13 +4779,15 @@ const server = http.createServer(async (req, res) => {
       const isAdmin = authUser.role === 'admin';
       const uid = authUser.id;
 
-      // 1. AI Usage
-      const weightedTokens = Number(state.aiUsage?.[uid] || 0);
+      // 1. AI Usage (Monthly Basis)
+      const currentMonth = new Date().toISOString().slice(0, 7);
+      const reqMonth = String(urlObj.searchParams.get('month') || '').trim();
+      const selectedMonth = /^\d{4}-\d{2}$/.test(reqMonth) ? reqMonth : currentMonth;
+      const [mYear, mMon] = selectedMonth.split('-').map(Number);
+      const daysInMonth = new Date(mYear, mMon, 0).getDate();
+
+      const allTimeWeighted = Number(state.aiUsage?.[uid] || 0);
       const det = state.aiUsageDetails?.[uid] || {};
-      const topModels = Object.entries(det.byModel || {})
-        .map(([model, v]) => ({ model, ...v }))
-        .sort((a, b) => (b.weightedTokens || 0) - (a.weightedTokens || 0))
-        .slice(0, 10);
       const hasActivePass = isAdmin || Boolean(
         (state.subscriptions || []).find(
           (s) => s.userId === uid && s.status === 'active' && String(s.plan || '').toLowerCase() === 'ai_models' && Number(s.paidUntil || 0) > Date.now(),
@@ -4876,33 +4882,71 @@ const server = http.createServer(async (req, res) => {
 
       const snapshotsCount = (state.snapshots || []).filter((s) => isAdmin || s.userId === uid).length;
       const dailySeries = [];
-      for (let i = 13; i >= 0; i--) {
-        const dt = new Date(Date.now() - i * 86400 * 1000).toISOString().slice(0, 10);
-        const dayObj = det.byDate?.[dt] || { requests: 0, weightedTokens: 0, byModel: {} };
-        dailySeries.push({ date: dt, requests: Number(dayObj.requests || 0), weightedTokens: Number(dayObj.weightedTokens || 0), byModel: dayObj.byModel || {} });
+      let monthRequests = 0;
+      let monthWeightedTokens = 0;
+      let monthInputTokens = 0;
+      let monthOutputTokens = 0;
+      const monthModelMap = {};
+
+      for (let day = 1; day <= daysInMonth; day++) {
+        const dt = `${selectedMonth}-${String(day).padStart(2, '0')}`;
+        const dayObj = det.byDate?.[dt] || { requests: 0, inputTokens: 0, outputTokens: 0, weightedTokens: 0, byModel: {} };
+        const dReq = Number(dayObj.requests || 0);
+        const dTok = Number(dayObj.weightedTokens || 0);
+        monthRequests += dReq;
+        monthWeightedTokens += dTok;
+        monthInputTokens += Number(dayObj.inputTokens || 0);
+        monthOutputTokens += Number(dayObj.outputTokens || 0);
+        for (const [mName, mv] of Object.entries(dayObj.byModel || {})) {
+          if (!monthModelMap[mName]) monthModelMap[mName] = { requests: 0, inputTokens: 0, outputTokens: 0, weightedTokens: 0 };
+          monthModelMap[mName].requests += Number(mv.requests || 0);
+          monthModelMap[mName].inputTokens += Number(mv.inputTokens || 0);
+          monthModelMap[mName].outputTokens += Number(mv.outputTokens || 0);
+          monthModelMap[mName].weightedTokens += Number(mv.weightedTokens || 0);
+        }
+        dailySeries.push({ date: dt, requests: dReq, weightedTokens: dTok, byModel: dayObj.byModel || {} });
       }
-      const seriesTokSum = dailySeries.reduce((s, d) => s + d.weightedTokens, 0);
-      const seriesReqSum = dailySeries.reduce((s, d) => s + d.requests, 0);
-      if ((weightedTokens > 0 && seriesTokSum === 0) || (Number(det.totalRequests || 0) > 0 && seriesReqSum === 0)) {
-        const last = dailySeries[dailySeries.length - 1];
-        if (last) {
-          if (seriesTokSum === 0 && weightedTokens > 0) last.weightedTokens = weightedTokens;
-          if (seriesReqSum === 0 && Number(det.totalRequests || 0) > 0) last.requests = Number(det.totalRequests || 0);
-          if (Object.keys(last.byModel || {}).length === 0 && Object.keys(det.byModel || {}).length > 0) {
-            last.byModel = det.byModel;
+
+      if (selectedMonth === currentMonth && monthRequests > 0 && monthInputTokens === 0 && Number(det.inputTokens || 0) > 0) {
+        monthInputTokens = Number(det.inputTokens || 0);
+        monthOutputTokens = Number(det.outputTokens || 0);
+        for (const [mName, mv] of Object.entries(det.byModel || {})) {
+          if (monthModelMap[mName] && monthModelMap[mName].inputTokens === 0) {
+            monthModelMap[mName].inputTokens = Number(mv.inputTokens || 0);
+            monthModelMap[mName].outputTokens = Number(mv.outputTokens || 0);
           }
         }
       }
+      if (selectedMonth === currentMonth && allTimeWeighted > 0 && monthWeightedTokens === 0 && Object.keys(det.byDate || {}).length === 0) {
+        const todayDt = new Date().toISOString().slice(0, 10);
+        const target = dailySeries.find((d) => d.date === todayDt) || dailySeries[dailySeries.length - 1];
+        if (target) {
+          target.weightedTokens = allTimeWeighted;
+          target.requests = Number(det.totalRequests || 0);
+          target.byModel = det.byModel || {};
+        }
+        monthWeightedTokens = allTimeWeighted;
+        monthRequests = Number(det.totalRequests || 0);
+        monthInputTokens = Number(det.inputTokens || 0);
+        monthOutputTokens = Number(det.outputTokens || 0);
+        Object.assign(monthModelMap, det.byModel || {});
+      }
+
+      const topModels = Object.entries(monthModelMap)
+        .map(([model, v]) => ({ model, ...v }))
+        .sort((a, b) => (b.weightedTokens || 0) - (a.weightedTokens || 0));
 
       return sendJson(res, 200, {
         user: { email: authUser.email, role: authUser.role },
         ai: {
-          weightedTokens,
+          month: selectedMonth,
+          weightedTokens: monthWeightedTokens,
+          allTimeWeightedTokens: allTimeWeighted,
           tokenLimit: isAdmin ? null : Number(state.pricing?.aiTokenLimit || 5000000),
           unlimited: isAdmin,
-          totalRequests: Number(det.totalRequests || 0),
-          inputTokens: Number(det.inputTokens || 0),
-          outputTokens: Number(det.outputTokens || 0),
+          totalRequests: monthRequests,
+          inputTokens: monthInputTokens,
+          outputTokens: monthOutputTokens,
           hasActivePass,
           topModels,
           dailySeries,

@@ -2338,7 +2338,10 @@
             <h1 style="margin:0; font-size:22px;">Dashboard</h1>
             <p id="dash-welcome-sub" style="margin:4px 0 0; font-size:13px; color:var(--text-secondary);">Overview of your AI usage, Sandboxes, App Hosting, Domains, Email Hosting, and API Keys.</p>
           </div>
-          <button type="button" class="btn btn-secondary btn-sm" id="dash-refresh-btn">Refresh</button>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <input type="month" id="dash-month-picker" class="input" style="margin:0; width:auto; padding:5px 10px; font-size:12.5px;" title="Select month for Dashboard charts & telemetry" />
+            <button type="button" class="btn btn-secondary btn-sm" id="dash-refresh-btn">Refresh</button>
+          </div>
         </div>
 
         <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:12px; margin-bottom:18px;">
@@ -2382,16 +2385,16 @@
 
         <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:14px; margin-bottom:18px;">
           <div class="dom-card">
-            <div style="font-size:11.5px; color:var(--text-muted); font-weight:600; text-transform:uppercase;">Total Requests (14 Days)</div>
+            <div id="dash-chart-req-title" style="font-size:11.5px; color:var(--text-muted); font-weight:600; text-transform:uppercase;">Total Requests (This Month)</div>
             <div id="dash-chart-req-total" style="font-size:22px; font-weight:700; margin:4px 0 10px;">0</div>
-            <div id="dash-chart-requests" style="display:flex; align-items:flex-end; gap:6px; height:140px; padding:10px 6px 4px; border-bottom:1px solid var(--border); background:#f8fafc; border-radius:8px;"></div>
-            <div id="dash-chart-req-legend" style="margin-top:10px; display:flex; flex-wrap:wrap; gap:10px; font-size:11.5px;"></div>
+            <div id="dash-chart-requests" style="display:block; height:175px; padding:8px 10px; border-bottom:1px solid var(--border); background:#f8fafc; border-radius:8px;"></div>
+            <div id="dash-chart-req-legend" style="margin-top:12px; max-height:155px; overflow-y:auto; border-top:1px solid var(--border); padding-top:8px; font-size:12px;"></div>
           </div>
           <div class="dom-card">
-            <div style="font-size:11.5px; color:var(--text-muted); font-weight:600; text-transform:uppercase;">Weighted Token Usage (14 Days)</div>
+            <div id="dash-chart-tok-title" style="font-size:11.5px; color:var(--text-muted); font-weight:600; text-transform:uppercase;">Weighted Token Usage (This Month)</div>
             <div id="dash-chart-tok-total" style="font-size:22px; font-weight:700; margin:4px 0 10px;">0</div>
-            <div id="dash-chart-tokens" style="display:flex; align-items:flex-end; gap:6px; height:140px; padding:10px 6px 4px; border-bottom:1px solid var(--border); background:#f8fafc; border-radius:8px;"></div>
-            <div id="dash-chart-tok-legend" style="margin-top:10px; display:flex; flex-wrap:wrap; gap:10px; font-size:11.5px;"></div>
+            <div id="dash-chart-tokens" style="display:block; height:175px; padding:8px 10px; border-bottom:1px solid var(--border); background:#f8fafc; border-radius:8px;"></div>
+            <div id="dash-chart-tok-legend" style="margin-top:12px; max-height:155px; overflow-y:auto; border-top:1px solid var(--border); padding-top:8px; font-size:12px;"></div>
           </div>
         </div>
 

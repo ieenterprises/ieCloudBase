@@ -2525,14 +2525,26 @@ function renderDashboardChart(containerId, legendId, series, metricKey) {
     if (!modelColors[m]) modelColors[m] = palette[cIdx++ % palette.length];
     return modelColors[m];
   };
+  const modelTotals = {};
   const days = Array.isArray(series) && series.length
     ? series
-    : Array.from({ length: 14 }, (_, idx) => ({
-        date: new Date(Date.now() - (13 - idx) * 86400 * 1000).toISOString().slice(0, 10),
-        requests: 0,
-        weightedTokens: 0,
-        byModel: {},
-      }));
+    : (() => {
+        const ym = ($('#dash-month-picker')?.value || new Date().toISOString().slice(0, 7));
+        const [y, m] = ym.split('-').map(Number);
+        const cnt = new Date(y, m, 0).getDate() || 30;
+        return Array.from({ length: cnt }, (_, idx) => ({
+          date: `${ym}-${String(idx + 1).padStart(2, '0')}`,
+          requests: 0,
+          weightedTokens: 0,
+          byModel: {},
+        }));
+      })();
+  days.forEach((d) => {
+    Object.entries(d.byModel || {}).forEach(([mName, mv]) => {
+      const v = Number(mv[metricKey] || 0);
+      if (v > 0) modelTotals[mName] = (modelTotals[mName] || 0) + v;
+    });
+  });
   const rawMax = Math.max(0, ...days.map((d) => Number(d[metricKey] || 0)));
   const maxVal = rawMax > 0 ? rawMax : (metricKey === 'requests' ? 4 : 1000);
   const W = 540;
@@ -2583,7 +2595,7 @@ function renderDashboardChart(containerId, legendId, series, metricKey) {
     } else {
       rects = `<rect x="${x.toFixed(1)}" y="${(padT + plotH - 2).toFixed(1)}" width="${barW.toFixed(1)}" height="2" rx="1" fill="#e2e8f0"><title>${escapeHtml(d.date)}: 0</title></rect>`;
     }
-    const showLabel = i === 0 || i === 3 || i === 6 || i === 9 || i === days.length - 1;
+    const showLabel = i === 0 || i === 6 || i === 13 || i === 20 || i === days.length - 1;
     const lbl = showLabel ? (d.date || '').slice(5) : '';
     const textEl = lbl ? `<text x="${(x + barW / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle" font-size="10" fill="#64748b">${escapeHtml(lbl)}</text>` : '';
     return rects + textEl;
@@ -2595,10 +2607,19 @@ function renderDashboardChart(containerId, legendId, series, metricKey) {
 
   box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%; height:100%; display:block; overflow:visible;">${gridLines}${bars}${trendLine}${dots}</svg>`;
   if (leg) {
-    const keys = Object.keys(modelColors);
-    leg.innerHTML = keys.length
-      ? keys.map((m) => `<span style="display:inline-flex; align-items:center; gap:5px;"><span style="width:9px; height:9px; border-radius:2px; background:${modelColors[m]}; display:inline-block;"></span><code>${escapeHtml(m)}</code></span>`).join('')
-      : '<span style="color:var(--text-muted);">Usage breakdown by model will appear here as requests run.</span>';
+    const entries = Object.entries(modelTotals).sort((a, b) => b[1] - a[1]);
+    const metricLabel = metricKey === 'requests' ? 'REQUESTS' : 'TOKENS';
+    leg.innerHTML = entries.length
+      ? `<div style="display:flex; justify-content:space-between; font-size:10.5px; font-weight:700; color:var(--text-muted); text-transform:uppercase; padding:0 4px 6px;"><span>MODEL</span><span>${metricLabel}</span></div>` +
+        entries.map(([m, totalVal]) => `
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:5px 4px; border-top:1px solid #f1f5f9;">
+            <span style="display:inline-flex; align-items:center; gap:7px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+              <span style="width:9px; height:9px; border-radius:2px; background:${getColor(m)}; flex-shrink:0;"></span>
+              <code style="font-size:11.5px; color:#0f172a;">${escapeHtml(m)}</code>
+            </span>
+            <strong style="font-size:12px; color:#0f172a; flex-shrink:0;">${Number(totalVal).toLocaleString()}</strong>
+          </div>`).join('')
+      : '<span style="color:var(--text-muted);">No model usage recorded for this month.</span>';
   }
 }
 
@@ -2647,6 +2668,10 @@ function applyDashboardData(d) {
   if ($('#dash-out-tok')) $('#dash-out-tok').textContent = Number(ai.outputTokens || 0).toLocaleString();
   if ($('#dash-req-total')) $('#dash-req-total').textContent = Number(ai.totalRequests || 0).toLocaleString();
   if ($('#dash-keys-active')) $('#dash-keys-active').textContent = String(Math.max(Number(d.apiKeys?.active || 0), keyArr.filter((k) => !k.revoked_at).length));
+  const activeMonth = d.ai?.month || ($('#dash-month-picker')?.value || new Date().toISOString().slice(0, 7));
+  if ($('#dash-month-picker') && !$('#dash-month-picker').value) $('#dash-month-picker').value = activeMonth;
+  if ($('#dash-chart-req-title')) $('#dash-chart-req-title').textContent = `Total Requests (${activeMonth})`;
+  if ($('#dash-chart-tok-title')) $('#dash-chart-tok-title').textContent = `Weighted Token Usage (${activeMonth})`;
   if ($('#dash-chart-req-total')) $('#dash-chart-req-total').textContent = Number(ai.totalRequests || 0).toLocaleString();
   if ($('#dash-chart-tok-total')) $('#dash-chart-tok-total').textContent = used.toLocaleString();
   renderDashboardChart('#dash-chart-requests', '#dash-chart-req-legend', ai.dailySeries || [], 'requests');
@@ -2664,14 +2689,18 @@ function applyDashboardData(d) {
           <td>${Number(m.outputTokens || 0).toLocaleString()}</td>
           <td><strong>${Number(m.weightedTokens || 0).toLocaleString()}</strong></td>
         </tr>`).join('')
-      : '<tr><td colspan="5"><div class="empty-box"><p>No AI requests recorded yet. Try AI Models in Playground or call the API.</p></div></td></tr>';
+      : `<tr><td colspan="5"><div class="empty-box"><p>No AI requests recorded for ${escapeHtml(activeMonth)}. Try AI Models in Playground or call the API.</p></div></td></tr>`;
   }
 }
 
 async function loadDashboardView() {
-  try { applyDashboardData({}); } catch {}
+  const monthInput = $('#dash-month-picker');
+  const currentYm = new Date().toISOString().slice(0, 7);
+  if (monthInput && !monthInput.value) monthInput.value = currentYm;
+  const selectedMonth = monthInput?.value || currentYm;
+  try { applyDashboardData({ ai: { month: selectedMonth } }); } catch {}
   try {
-    const d = await resellerFetch('/dashboard/overview');
+    const d = await resellerFetch(`/dashboard/overview?month=${encodeURIComponent(selectedMonth)}`);
     applyDashboardData(d);
   } catch (e) {
     console.warn('Dashboard load warning:', e.message);
@@ -2680,6 +2709,7 @@ async function loadDashboardView() {
 window.switchView = switchView;
 window.setPlaygroundMode = setPlaygroundMode;
 $('#dash-refresh-btn')?.addEventListener('click', loadDashboardView);
+$('#dash-month-picker')?.addEventListener('change', loadDashboardView);
 
 const AI_TIER_ORDER = [
   'Standard Open Models',
