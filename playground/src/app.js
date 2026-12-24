@@ -346,7 +346,6 @@ function getClient() {
 // --- Persistence ---
 function loadSettings() {
   refreshSandboxes();
-  loadDashboardView();
 }
 
 // --- Helpers ---
@@ -2393,7 +2392,7 @@ async function loadSnapshotsView() {
     }
 
     if (sbSelect) {
-      const running = (sandboxesCache || []).filter((s) => s.status === 'running');
+      const running = ((typeof allSandboxes !== 'undefined' ? allSandboxes : []) || []).filter((s) => String(s.status || s.state || '').toLowerCase() === 'running');
       sbSelect.innerHTML = `<option value="">— Custom Image / Template —</option>` +
         running.map((s) => {
           const m = sandboxMetaMap[s.id] || {};
@@ -2647,7 +2646,7 @@ function applyDashboardData(d) {
   const sbArr = safeArr(() => allSandboxes);
   const paasArr = safeArr(() => paasProjects);
   const domArr = safeArr(() => allDomains);
-  const snapArr = safeArr(() => cachedSnapshotsList);
+  const snapArr = safeArr(() => cachedSnapshotsList.filter((s) => !s.isDefault));
   const keyArr = safeArr(() => allApiKeys);
 
   const sbTotal = Math.max(Number(d.sandboxes?.total || 0), sbArr.length);
@@ -2756,12 +2755,12 @@ document.addEventListener('click', (e) => {
 });
 
 async function loadDashboardView() {
+  if (typeof platformCurrentUser === 'undefined' || !platformCurrentUser) return;
   const monthInput = $('#dash-month-picker');
   const currentYm = new Date().toISOString().slice(0, 7);
   if (monthInput && !monthInput.value) monthInput.value = currentYm;
   const selectedMonth = monthInput?.value || currentYm;
   updateDashCalLabel(selectedMonth);
-  try { applyDashboardData({ ai: { month: selectedMonth } }); } catch {}
   try {
     const d = await resellerFetch(`/dashboard/overview?month=${encodeURIComponent(selectedMonth)}`);
     applyDashboardData(d);
