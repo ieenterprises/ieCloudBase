@@ -6012,8 +6012,106 @@ function renderWmFolders() {
   });
 }
 
+let wmPendingOutbox = [];
+let wmUndoTicker = null;
+
+function renderWmUndoBanner() {
+  const banner = $('#wm-undo-banner');
+  if (!banner) return;
+  const now = Date.now();
+  const expired = wmPendingOutbox.filter((j) => Number(j.sendAt || 0) <= now);
+  if (expired.length > 0) {
+    wmPendingOutbox = wmPendingOutbox.filter((j) => Number(j.sendAt || 0) > now);
+    setTimeout(() => { try { loadWmMessages(); } catch {} }, 600);
+  }
+  if (!wmPendingOutbox.length) {
+    banner.style.display = 'none';
+    banner.innerHTML = '';
+    if (wmUndoTicker) { clearInterval(wmUndoTicker); wmUndoTicker = null; }
+    return;
+  }
+  banner.style.display = 'block';
+  banner.innerHTML = wmPendingOutbox.map((j) => {
+    const remSec = Math.max(0, Math.ceil((Number(j.sendAt || 0) - now) / 1000));
+    const mm = Math.floor(remSec / 60);
+    const ss = String(remSec % 60).padStart(2, '0');
+    return `
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:4px 0;">
+        <div style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#92400e;">
+          <strong>Sending in ${mm}:${ss}</strong> · To: ${escapeHtml(j.to)}
+        </div>
+        <div style="display:flex; gap:5px; flex-shrink:0;">
+          <button type="button" class="btn btn-secondary btn-sm wm-undo-job-btn" data-job="${escapeHtml(j.jobId)}" style="padding:2px 8px; font-size:11px;">↩ Undo</button>
+          <button type="button" class="btn btn-primary btn-sm wm-sendnow-job-btn" data-job="${escapeHtml(j.jobId)}" style="padding:2px 8px; font-size:11px;">Send Now</button>
+        </div>
+      </div>`;
+  }).join('');
+
+  banner.querySelectorAll('.wm-undo-job-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const jobId = btn.dataset.job;
+      btn.disabled = true;
+      try {
+        const res = await resellerFetch('/webmail/undo-send', {
+          method: 'POST',
+          body: JSON.stringify({ email: wmSession.email, password: wmSession.password, jobId }),
+        });
+        wmPendingOutbox = wmPendingOutbox.filter((j) => j.jobId !== jobId);
+        renderWmUndoBanner();
+        if (res?.draft && typeof openWmCompose === 'function') {
+          openWmCompose({
+            to: res.draft.to,
+            cc: res.draft.cc,
+            bcc: res.draft.bcc,
+            subject: res.draft.subject,
+            body: res.draft.body,
+          });
+        }
+        setStatus('Send cancelled — draft restored', 'connected');
+      } catch (e) {
+        setStatus(e.message, 'error');
+        btn.disabled = false;
+      }
+    });
+  });
+
+  banner.querySelectorAll('.wm-sendnow-job-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const jobId = btn.dataset.job;
+      btn.disabled = true;
+      try {
+        await resellerFetch('/webmail/send-now', {
+          method: 'POST',
+          body: JSON.stringify({ email: wmSession.email, password: wmSession.password, jobId }),
+        });
+        wmPendingOutbox = wmPendingOutbox.filter((j) => j.jobId !== jobId);
+        renderWmUndoBanner();
+        setStatus('Email sent immediately', 'connected');
+        await loadWmMessages();
+      } catch (e) {
+        setStatus(e.message, 'error');
+        btn.disabled = false;
+      }
+    });
+  });
+
+  if (!wmUndoTicker) {
+    wmUndoTicker = setInterval(renderWmUndoBanner, 1000);
+  }
+}
+
+async function loadWmPendingOutbox() {
+  if (!wmSession?.email) return;
+  try {
+    const res = await resellerFetch(`/webmail/pending?email=${encodeURIComponent(wmSession.email)}`);
+    wmPendingOutbox = res.pending || [];
+    renderWmUndoBanner();
+  } catch {}
+}
+
 async function loadWmMessages() {
   if (!wmSession) return;
+  loadWmPendingOutbox();
   wmMessagesList.innerHTML = '<div class="empty-box"><p>Loading messages...</p></div>';
   try {
     const data = await resellerFetch('/webmail/messages', {
@@ -6419,9 +6517,29 @@ function renderWmReader(m) {
 wmRefreshBtn.addEventListener('click', loadWmMessages);
 wmSearchInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') loadWmMessages(); });
 
+const wmUndoDelaySelect = $('#wm-compose-undo-delay');
+if (wmUndoDelaySelect) {
+  const savedUndo = localStorage.getItem('iecloudbase-wm-undo-delay');
+  if (savedUndo !== null) wmUndoDelaySelect.value = savedUndo;
+  wmUndoDelaySelect.addEventListener('change', () => localStorage.setItem('iecloudbase-wm-undo-delay', wmUndoDelaySelect.value));
+}
+
 function openWmCompose(resetFields = true) {
   if (wmComposeFrom) wmComposeFrom.textContent = wmSession?.email || '';
-  if (resetFields) {
+  if (wmUndoDelaySelect) {
+    const savedUndo = localStorage.getItem('iecloudbase-wm-undo-delay');
+    if (savedUndo !== null) wmUndoDelaySelect.value = savedUndo;
+  }
+  if (resetFields && typeof resetFields === 'object') {
+    if (wmComposeTo) wmComposeTo.value = resetFields.to || '';
+    if (wmComposeCc) wmComposeCc.value = resetFields.cc || '';
+    if (wmComposeBcc) wmComposeBcc.value = resetFields.bcc || '';
+    if (wmComposeCcRow) wmComposeCcRow.style.display = resetFields.cc ? 'flex' : 'none';
+    if (wmComposeBccRow) wmComposeBccRow.style.display = resetFields.bcc ? 'flex' : 'none';
+    if (wmComposeSubject) wmComposeSubject.value = resetFields.subject || '';
+    if (wmComposeEditor) wmComposeEditor.innerText = resetFields.body || '';
+    if (wmComposePlainBody) wmComposePlainBody.value = resetFields.body || '';
+  } else if (resetFields) {
     if (wmComposeTo) wmComposeTo.value = '';
     if (wmComposeCc) wmComposeCc.value = '';
     if (wmComposeBcc) wmComposeBcc.value = '';
@@ -6667,10 +6785,18 @@ wmComposeSendBtn.addEventListener('click', async () => {
   if (!to) return setStatus('Enter at least one recipient in To', 'error');
   const plainText = wmComposePlainMode ? (wmComposePlainBody?.value || '') : (wmComposeEditor?.innerText || '');
   const htmlBody = wmComposePlainMode ? '' : (wmComposeEditor?.innerHTML || '');
+  const undoSel = $('#wm-compose-undo-delay');
+  if (undoSel) {
+    const savedUndo = localStorage.getItem('iecloudbase-wm-undo-delay');
+    if (savedUndo !== null) undoSel.value = savedUndo;
+    undoSel.addEventListener('change', () => localStorage.setItem('iecloudbase-wm-undo-delay', undoSel.value));
+  }
+  const undoDelaySec = undoSel ? parseInt(undoSel.value, 10) || 0 : 0;
+
   wmComposeSendBtn.disabled = true;
-  wmComposeSendBtn.textContent = 'Sending...';
+  wmComposeSendBtn.textContent = undoDelaySec > 0 ? 'Queueing...' : 'Sending...';
   try {
-    await resellerFetch('/webmail/send', {
+    const sendRes = await resellerFetch('/webmail/send', {
       method: 'POST',
       body: JSON.stringify({
         email: wmSession.email,
@@ -6686,11 +6812,18 @@ wmComposeSendBtn.addEventListener('click', async () => {
         recallable: wmComposeRecallable ? wmComposeRecallable.checked : false,
         recallMode: wmComposeRecallMode ? wmComposeRecallMode.value : 'zero_cache',
         recallWindowHours: wmComposeRecallWindow ? parseInt(wmComposeRecallWindow.value, 10) || 0 : 0,
+        undoDelaySec,
       }),
     });
     closeWmCompose();
-    setStatus(`Email sent to ${to}`, 'connected');
-    await loadWmMessages();
+    if (sendRes?.queued && sendRes?.jobId) {
+      wmPendingOutbox.push({ jobId: sendRes.jobId, to, subject: wmComposeSubject.value.trim(), sendAt: sendRes.sendAt, undoDelaySec: sendRes.undoDelaySec });
+      renderWmUndoBanner();
+      setStatus(`Email queued (${sendRes.undoDelaySec}s Undo Send window)`, 'connected');
+    } else {
+      setStatus(`Email sent to ${to}`, 'connected');
+      await loadWmMessages();
+    }
   } catch (e) {
     setStatus(`Send failed: ${e.message}`, 'error');
   } finally {

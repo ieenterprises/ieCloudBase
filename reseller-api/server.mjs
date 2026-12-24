@@ -1080,6 +1080,42 @@ async function refreshLiveFxRatesIfStale(force = false) {
 refreshLiveFxRatesIfStale(true).catch(() => {});
 setInterval(() => { refreshLiveFxRatesIfStale(true).catch(() => {}); }, 60 * 60 * 1000).unref();
 
+const PENDING_OUTBOX_PATH = path.join(__dirname, '.pending-outbox.json');
+const pendingOutboxTimers = new Map();
+function readPendingOutbox() {
+  try {
+    if (fs.existsSync(PENDING_OUTBOX_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(PENDING_OUTBOX_PATH, 'utf-8'));
+      if (parsed && Array.isArray(parsed.jobs)) return parsed;
+    }
+  } catch {}
+  return { jobs: [] };
+}
+function writePendingOutbox(store) {
+  fs.writeFileSync(PENDING_OUTBOX_PATH, JSON.stringify(store, null, 2), 'utf-8');
+}
+async function dispatchPendingOutboxJob(jobId) {
+  const store = readPendingOutbox();
+  const idx = (store.jobs || []).findIndex((j) => j.jobId === jobId);
+  if (idx === -1) return null;
+  const [job] = store.jobs.splice(idx, 1);
+  writePendingOutbox(store);
+  pendingOutboxTimers.delete(jobId);
+  return executeWebmailSend(job.payload);
+}
+function schedulePendingOutboxJob(job) {
+  if (!job?.jobId) return;
+  const waitMs = Math.max(0, Number(job.sendAt || 0) - Date.now());
+  if (pendingOutboxTimers.has(job.jobId)) clearTimeout(pendingOutboxTimers.get(job.jobId));
+  const timer = setTimeout(() => {
+    dispatchPendingOutboxJob(job.jobId).catch((err) => console.warn('Undo Send dispatch error:', err.message));
+  }, waitMs);
+  pendingOutboxTimers.set(job.jobId, timer);
+}
+for (const job of (readPendingOutbox().jobs || [])) {
+  schedulePendingOutboxJob(job);
+}
+
 const server = http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') {
     res.writeHead(204, {
@@ -3193,8 +3229,74 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'POST' && pathname === '/webmail/send') {
-      const { email, password, to, cc = '', bcc = '', subject, body, htmlBody = '', includeSignature = true, recallable = false, recallWindowHours = 0, recallMode = 'zero_cache', attachments = [] } = await readBody(req);
+      const { email, password, to, cc = '', bcc = '', subject, body, htmlBody = '', includeSignature = true, recallable = false, recallWindowHours = 0, recallMode = 'zero_cache', attachments = [], undoDelaySec = 0 } = await readBody(req);
       if (!email || !password || !to) return sendJson(res, 400, { error: 'email, password, and to are required' });
+      const delaySec = Math.max(0, Math.min(600, parseInt(undoDelaySec || '0', 10) || 0));
+      const payload = { email, password, to, cc, bcc, subject, body, htmlBody, includeSignature, recallable, recallWindowHours, recallMode, attachments };
+      if (delaySec > 0) {
+        await userJmapSession(email, password);
+        const jobId = 'undo_' + crypto.randomBytes(8).toString('hex');
+        const sendAt = Date.now() + delaySec * 1000;
+        const job = { jobId, email: email.toLowerCase(), to, subject: subject || '(No Subject)', sendAt, undoDelaySec: delaySec, payload };
+        const store = readPendingOutbox();
+        store.jobs.push(job);
+        writePendingOutbox(store);
+        schedulePendingOutboxJob(job);
+        return sendJson(res, 200, { ok: true, queued: true, jobId, sendAt, undoDelaySec: delaySec });
+      }
+      const sendResult = await executeWebmailSend(payload);
+      return sendJson(res, 200, sendResult);
+    }
+
+    if (req.method === 'GET' && pathname === '/webmail/pending') {
+      const targetEmail = String(url.searchParams.get('email') || '').trim().toLowerCase();
+      const store = readPendingOutbox();
+      const now = Date.now();
+      const items = (store.jobs || [])
+        .filter((j) => (!targetEmail || j.email === targetEmail) && Number(j.sendAt || 0) > now)
+        .map((j) => ({ jobId: j.jobId, to: j.to, subject: j.subject, sendAt: j.sendAt, undoDelaySec: j.undoDelaySec }));
+      return sendJson(res, 200, { pending: items });
+    }
+
+    if (req.method === 'POST' && pathname === '/webmail/undo-send') {
+      const { email, password, jobId } = await readBody(req);
+      if (!email || !password || !jobId) return sendJson(res, 400, { error: 'email, password, and jobId are required' });
+      await userJmapSession(email, password);
+      const store = readPendingOutbox();
+      const idx = (store.jobs || []).findIndex((j) => j.jobId === jobId && j.email === email.toLowerCase());
+      if (idx === -1) return sendJson(res, 404, { error: 'Email already dispatched or not found' });
+      const [removed] = store.jobs.splice(idx, 1);
+      writePendingOutbox(store);
+      const t = pendingOutboxTimers.get(jobId);
+      if (t) { clearTimeout(t); pendingOutboxTimers.delete(jobId); }
+      return sendJson(res, 200, {
+        ok: true,
+        undone: true,
+        draft: {
+          to: removed.payload?.to || '',
+          cc: removed.payload?.cc || '',
+          bcc: removed.payload?.bcc || '',
+          subject: removed.payload?.subject || '',
+          body: removed.payload?.body || '',
+          htmlBody: removed.payload?.htmlBody || '',
+        },
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/webmail/send-now') {
+      const { email, password, jobId } = await readBody(req);
+      if (!email || !password || !jobId) return sendJson(res, 400, { error: 'email, password, and jobId are required' });
+      await userJmapSession(email, password);
+      const store = readPendingOutbox();
+      const job = (store.jobs || []).find((j) => j.jobId === jobId && j.email === email.toLowerCase());
+      if (!job) return sendJson(res, 404, { error: 'Pending email not found or already sent' });
+      const t = pendingOutboxTimers.get(jobId);
+      if (t) { clearTimeout(t); pendingOutboxTimers.delete(jobId); }
+      const result = await dispatchPendingOutboxJob(jobId);
+      return sendJson(res, 200, result || { sent: true });
+    }
+
+    async function executeWebmailSend({ email, password, to, cc = '', bcc = '', subject, body, htmlBody = '', includeSignature = true, recallable = false, recallWindowHours = 0, recallMode = 'zero_cache', attachments = [] }) {
       const { auth, accountId } = await userJmapSession(email, password);
       const setupResp = await userJmapCall(
         auth,
@@ -3448,7 +3550,7 @@ const server = http.createServer(async (req, res) => {
       if (vault.items.length > 500) vault.items = vault.items.slice(0, 500);
       writeRecallVault(vault);
 
-      return sendJson(res, 200, { sent: true, recallId, sentEmailId, recallable: Boolean(recallable) });
+      return { sent: true, recallId, sentEmailId, recallable: Boolean(recallable) };
     }
 
     if (req.method === 'POST' && pathname === '/webmail/recall') {
