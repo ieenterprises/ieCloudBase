@@ -4797,7 +4797,7 @@ const server = http.createServer(async (req, res) => {
       const withTimeout = (promise, ms, fallback) =>
         Promise.race([promise.catch(() => fallback), new Promise((r) => setTimeout(() => r(fallback), ms))]);
 
-      const [sbRes, dokRes, domRes, mailDomRes, mailBoxRes] = await Promise.allSettled([
+      const [sbRes, dokRes, domRes, mailRes] = await Promise.allSettled([
         new Promise((resolve) => {
           const sreq = https.request(
             {
@@ -4817,14 +4817,13 @@ const server = http.createServer(async (req, res) => {
               });
             },
           );
-          sreq.setTimeout(1500, () => { sreq.destroy(); resolve([]); });
+          sreq.setTimeout(2500, () => { sreq.destroy(); resolve([]); });
           sreq.on('error', () => resolve([]));
           sreq.end();
         }),
-        withTimeout(dokploy('/api/project.all'), 1500, []),
-        isAdmin ? withTimeout(namecom('/domains'), 1500, null) : Promise.resolve(null),
-        isAdmin ? withTimeout(stalwartHttpsFetch('/api/principal?types=domain&limit=100'), 1500, null) : Promise.resolve(null),
-        isAdmin ? withTimeout(stalwartHttpsFetch('/api/principal?types=individual&limit=200'), 1500, null) : Promise.resolve(null),
+        withTimeout(dokploy('/api/project.all'), 2500, []),
+        isAdmin ? withTimeout(namecom('/v4/domains'), 2500, null) : Promise.resolve(null),
+        isAdmin ? withTimeout(stalwartJmap([['x:Domain/get', {}, 'd0'], ['x:Account/get', {}, 'a0']]), 2500, null) : Promise.resolve(null),
       ]);
 
       // 2. Sandboxes (live count)
@@ -4865,15 +4864,16 @@ const server = http.createServer(async (req, res) => {
       let mailboxesCount = isAdmin
         ? Object.keys(ownedMailboxes).length
         : Object.values(ownedMailboxes).filter((u) => u === uid).length;
-      if (isAdmin) {
-        const stalDoms = mailDomRes.status === 'fulfilled' ? mailDomRes.value?.data?.items : null;
+      if (isAdmin && mailRes.status === 'fulfilled' && Array.isArray(mailRes.value)) {
+        const stalDoms = mailRes.value[0]?.[1]?.list;
         if (Array.isArray(stalDoms)) emailDomainsCount = Math.max(emailDomainsCount, stalDoms.length);
-        const stalBoxes = mailBoxRes.status === 'fulfilled' ? mailBoxRes.value?.data?.items : null;
-        if (Array.isArray(stalBoxes)) mailboxesCount = Math.max(mailboxesCount, stalBoxes.length);
+        const stalBoxes = (mailRes.value[1]?.[1]?.list || []).filter((a) => a['@type'] === 'User');
+        mailboxesCount = Math.max(mailboxesCount, stalBoxes.length);
       }
       const savedKeys = Object.values(state.resources?.savedApiKeys || {});
       const activeKeysCount = savedKeys.filter((k) => !k.revoked && (isAdmin || k.userId === uid)).length;
-      let domainsCount = (state.domains || []).filter((d) => isAdmin || d.userId === uid).length;
+      const ownedResDomains = Object.values(state.resources?.domains || {}).filter((u) => isAdmin || u === uid).length;
+      let domainsCount = Math.max(ownedResDomains, (state.domains || []).filter((d) => isAdmin || d.userId === uid).length);
       if (isAdmin) {
         const liveDoms = domRes.status === 'fulfilled' ? domRes.value?.domains : null;
         if (Array.isArray(liveDoms)) domainsCount = Math.max(domainsCount, liveDoms.length);
