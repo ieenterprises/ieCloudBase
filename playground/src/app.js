@@ -2360,19 +2360,54 @@ function renderBillingHistoryTable(pays) {
       const p = (window.__cachedBillingPayments || []).find((x) => x.reference === btn.dataset.ref);
       if (!p) return;
       const inv = window.__cachedBillingWallet?.invoiceDetails || {};
-      window.alert(
-        `ieCloudbase Receipt\n` +
-        `Reference: ${p.reference}\n` +
-        `Date: ${new Date(p.createdAt).toLocaleString()}\n` +
-        `Billed To: ${inv.name || p.email}\n` +
-        `${inv.address ? `Address: ${inv.address}\n` : ''}` +
-        `${inv.taxId ? `Tax ID: ${inv.taxId}\n` : ''}` +
-        `Description: ${p.description || p.action}\n` +
-        `Amount: $${Number(p.amountUsd || 0).toFixed(2)} USD (${p.currencyCharged} ${Number(p.amountCharged || 0).toLocaleString()})\n` +
-        `Status: ${p.status === 'success' ? 'Paid' : p.status}`
-      );
+      openBillModal({
+        title: 'Billing Receipt',
+        submitLabel: 'Print Receipt',
+        bodyHtml: `
+          <div style="background:#f8fafc; border:1px solid var(--border); border-radius:8px; padding:14px; font-size:13px; line-height:1.6;">
+            <div style="display:flex; justify-content:space-between; margin-bottom:8px;">
+              <strong>ieCloudbase Receipt</strong>
+              <span class="badge badge-running">${p.status === 'success' ? 'Paid' : escapeHtml(p.status)}</span>
+            </div>
+            <div><span style="color:var(--text-muted);">Reference:</span> <code>${escapeHtml(p.reference)}</code></div>
+            <div><span style="color:var(--text-muted);">Date:</span> ${escapeHtml(new Date(p.createdAt).toLocaleString())}</div>
+            <div><span style="color:var(--text-muted);">Billed To:</span> ${escapeHtml(inv.name || p.email)}</div>
+            ${inv.address ? `<div><span style="color:var(--text-muted);">Address:</span> ${escapeHtml([inv.address, inv.city, inv.state, inv.postal, inv.country].filter(Boolean).join(', '))}</div>` : ''}
+            ${inv.taxId ? `<div><span style="color:var(--text-muted);">Tax ID:</span> ${escapeHtml(inv.taxId)}</div>` : ''}
+            <hr style="border:none; border-top:1px solid var(--border); margin:10px 0;" />
+            <div><span style="color:var(--text-muted);">Description:</span> <strong>${escapeHtml(p.description || p.action)}</strong></div>
+            <div style="font-size:16px; font-weight:800; margin-top:6px;">$${Number(p.amountUsd || 0).toFixed(2)} USD <span style="font-size:12px; font-weight:500; color:var(--text-muted);">(${escapeHtml(p.currencyCharged)} ${Number(p.amountCharged || 0).toLocaleString()})</span></div>
+          </div>`,
+        onSubmit: () => { window.print(); },
+      });
     });
   });
+}
+
+function openBillModal({ title, bodyHtml, submitLabel = 'Save', onSubmit }) {
+  const bd = $('#bill-modal-backdrop');
+  const titleEl = $('#bill-modal-title');
+  const bodyEl = $('#bill-modal-body');
+  const subBtn = $('#bill-modal-submit');
+  if (!bd || !bodyEl || !subBtn) return;
+  if (titleEl) titleEl.textContent = title || 'Billing';
+  bodyEl.innerHTML = bodyHtml || '';
+  subBtn.textContent = submitLabel;
+  subBtn.disabled = false;
+  bd.classList.add('open');
+  const close = () => bd.classList.remove('open');
+  $('#bill-modal-close').onclick = close;
+  $('#bill-modal-cancel').onclick = close;
+  subBtn.onclick = async () => {
+    subBtn.disabled = true;
+    try {
+      await onSubmit(close);
+    } catch (e) {
+      if (e?.message !== 'Payment cancelled') setStatus(e.message, 'error');
+    } finally {
+      subBtn.disabled = false;
+    }
+  };
 }
 
 document.querySelectorAll('.bill-hist-pill').forEach((btn) => {
@@ -2385,29 +2420,56 @@ document.querySelectorAll('.bill-hist-pill').forEach((btn) => {
   });
 });
 
-$('#bill-add-funds-btn')?.addEventListener('click', async () => {
-  const raw = window.prompt('Enter amount in USD to add to Prepaid Credits (e.g. 5, 10, 25, 50):', '10');
-  const amt = Number(raw);
-  if (!raw || isNaN(amt) || amt < 1) return;
-  try {
-    await promptPaystackPayment({ action: 'topup', amountUsd: amt, description: `Prepaid Credits Top-up ($${amt.toFixed(2)})` });
-    setStatus(`Added $${amt.toFixed(2)} to Prepaid Credits`, 'connected');
-    await loadBillingOverview();
-  } catch (e) {
-    if (e?.message !== 'Payment cancelled') setStatus(e.message, 'error');
-  }
+$('#bill-add-funds-btn')?.addEventListener('click', () => {
+  openBillModal({
+    title: 'Add Prepaid Credits',
+    submitLabel: 'Continue to Payment',
+    bodyHtml: `
+      <div style="font-size:12.5px; color:var(--text-secondary);">Choose a quick amount or enter a custom USD top-up amount:</div>
+      <div style="display:flex; gap:6px; flex-wrap:wrap;">
+        <button type="button" class="btn btn-secondary btn-sm bill-preset-amt" data-amt="5">$5</button>
+        <button type="button" class="btn btn-secondary btn-sm bill-preset-amt" data-amt="10">$10</button>
+        <button type="button" class="btn btn-secondary btn-sm bill-preset-amt" data-amt="25">$25</button>
+        <button type="button" class="btn btn-secondary btn-sm bill-preset-amt" data-amt="50">$50</button>
+      </div>
+      <div>
+        <label class="field-label" for="bm-topup-amt">Amount (USD)</label>
+        <input type="number" min="1" step="0.5" class="input" id="bm-topup-amt" value="10" style="margin-bottom:0;" />
+      </div>`,
+    onSubmit: async (close) => {
+      const amt = Number($('#bm-topup-amt')?.value || 0);
+      if (isNaN(amt) || amt < 1) throw new Error('Enter at least $1.00 USD');
+      close();
+      await promptPaystackPayment({ action: 'topup', amountUsd: amt, description: `Prepaid Credits Top-up ($${amt.toFixed(2)})` });
+      setStatus(`Added $${amt.toFixed(2)} to Prepaid Credits`, 'connected');
+      await loadBillingOverview();
+    },
+  });
+  document.querySelectorAll('.bill-preset-amt').forEach((b) => {
+    b.addEventListener('click', () => { if ($('#bm-topup-amt')) $('#bm-topup-amt').value = b.dataset.amt; });
+  });
 });
 
-$('#bill-set-limit-btn')?.addEventListener('click', async () => {
+$('#bill-set-limit-btn')?.addEventListener('click', () => {
   const cur = window.__cachedBillingWallet?.monthlyLimitUsd ?? 100;
-  const raw = window.prompt('Set Monthly Usage Spend Limit (USD):', String(cur));
-  const val = Number(raw);
-  if (!raw || isNaN(val) || val < 5) return;
-  try {
-    await resellerFetch('/billing/limit', { method: 'POST', body: JSON.stringify({ monthlyLimitUsd: val }) });
-    setStatus(`Monthly usage limit updated to $${val.toFixed(2)}`, 'connected');
-    await loadBillingOverview();
-  } catch (e) { setStatus(e.message, 'error'); }
+  openBillModal({
+    title: 'Set Monthly Usage Limit',
+    submitLabel: 'Save Limit',
+    bodyHtml: `
+      <div style="font-size:12.5px; color:var(--text-secondary);">Cap your maximum monthly spend across ieCloudbase services.</div>
+      <div>
+        <label class="field-label" for="bm-limit-amt">Monthly Spend Limit (USD)</label>
+        <input type="number" min="5" step="1" class="input" id="bm-limit-amt" value="${escapeHtml(String(cur))}" style="margin-bottom:0;" />
+      </div>`,
+    onSubmit: async (close) => {
+      const val = Number($('#bm-limit-amt')?.value || 0);
+      if (isNaN(val) || val < 5) throw new Error('Minimum monthly limit is $5.00');
+      await resellerFetch('/billing/limit', { method: 'POST', body: JSON.stringify({ monthlyLimitUsd: val }) });
+      close();
+      setStatus(`Monthly usage limit updated to $${val.toFixed(2)}`, 'connected');
+      await loadBillingOverview();
+    },
+  });
 });
 
 $('#bill-autotopup-toggle')?.addEventListener('change', async (e) => {
@@ -2422,48 +2484,102 @@ $('#bill-autotopup-toggle')?.addEventListener('change', async (e) => {
   } catch (err) { setStatus(err.message, 'error'); }
 });
 
-$('#bill-autotopup-btn')?.addEventListener('click', async () => {
+$('#bill-autotopup-btn')?.addEventListener('click', () => {
   const atu = window.__cachedBillingWallet?.autoTopUp || { enabled: false, thresholdUsd: 5, amountUsd: 10 };
-  const thrRaw = window.prompt('Trigger auto top-up when balance falls below (USD):', String(atu.thresholdUsd ?? 5));
-  if (!thrRaw || isNaN(Number(thrRaw))) return;
-  const amtRaw = window.prompt('Auto top-up amount (USD):', String(atu.amountUsd ?? 10));
-  if (!amtRaw || isNaN(Number(amtRaw))) return;
-  try {
-    await resellerFetch('/billing/auto-topup', {
-      method: 'POST',
-      body: JSON.stringify({ enabled: true, thresholdUsd: Number(thrRaw), amountUsd: Number(amtRaw) }),
-    });
-    setStatus('Automatic top-up thresholds updated', 'connected');
-    await loadBillingOverview();
-  } catch (err) { setStatus(err.message, 'error'); }
+  openBillModal({
+    title: 'Automatic Top-Up Thresholds',
+    submitLabel: 'Save Thresholds',
+    bodyHtml: `
+      <label style="display:flex; align-items:center; gap:8px; font-size:13px; font-weight:600; cursor:pointer;">
+        <input type="checkbox" id="bm-atu-enabled" ${atu.enabled ? 'checked' : ''} />
+        <span>Enable Automatic Top-Up</span>
+      </label>
+      <div>
+        <label class="field-label" for="bm-atu-thr">When prepaid balance falls below (USD)</label>
+        <input type="number" min="1" step="1" class="input" id="bm-atu-thr" value="${escapeHtml(String(atu.thresholdUsd ?? 5))}" style="margin-bottom:0;" />
+      </div>
+      <div>
+        <label class="field-label" for="bm-atu-amt">Automatically add (USD)</label>
+        <input type="number" min="5" step="1" class="input" id="bm-atu-amt" value="${escapeHtml(String(atu.amountUsd ?? 10))}" style="margin-bottom:0;" />
+      </div>`,
+    onSubmit: async (close) => {
+      const enabled = Boolean($('#bm-atu-enabled')?.checked);
+      const thresholdUsd = Number($('#bm-atu-thr')?.value || 5);
+      const amountUsd = Number($('#bm-atu-amt')?.value || 10);
+      await resellerFetch('/billing/auto-topup', {
+        method: 'POST',
+        body: JSON.stringify({ enabled, thresholdUsd, amountUsd }),
+      });
+      close();
+      setStatus('Automatic top-up thresholds updated', 'connected');
+      await loadBillingOverview();
+    },
+  });
 });
 
-$('#bill-invoice-update-btn')?.addEventListener('click', async () => {
+$('#bill-invoice-update-btn')?.addEventListener('click', () => {
   const inv = window.__cachedBillingWallet?.invoiceDetails || {};
-  const name = window.prompt('Billing / Company Name:', inv.name || platformCurrentUser?.name || '');
-  if (name === null) return;
-  const address = window.prompt('Street Address:', inv.address || '');
-  if (address === null) return;
-  const city = window.prompt('City:', inv.city || '');
-  if (city === null) return;
-  const state = window.prompt('State / Province:', inv.state || '');
-  if (state === null) return;
-  const postal = window.prompt('Postal Code:', inv.postal || '');
-  if (postal === null) return;
-  const country = window.prompt('Country Code (e.g. NG, US, GB):', inv.country || 'NG');
-  if (country === null) return;
-  const email = window.prompt('Invoice Email:', inv.email || platformCurrentUser?.email || '');
-  if (email === null) return;
-  const taxId = window.prompt('Tax ID (optional):', inv.taxId || '');
-  if (taxId === null) return;
-  try {
-    await resellerFetch('/billing/invoice-details', {
-      method: 'POST',
-      body: JSON.stringify({ name, address, city, state, postal, country, email, taxId }),
-    });
-    setStatus('Invoice details updated', 'connected');
-    await loadBillingOverview();
-  } catch (err) { setStatus(err.message, 'error'); }
+  openBillModal({
+    title: 'Update Invoice Details',
+    submitLabel: 'Save Invoice Details',
+    bodyHtml: `
+      <div>
+        <label class="field-label" for="bm-inv-name">Billing / Company Name</label>
+        <input type="text" class="input" id="bm-inv-name" value="${escapeHtml(inv.name || platformCurrentUser?.name || '')}" style="margin-bottom:0;" />
+      </div>
+      <div>
+        <label class="field-label" for="bm-inv-addr">Street Address</label>
+        <input type="text" class="input" id="bm-inv-addr" value="${escapeHtml(inv.address || '')}" placeholder="e.g. 270 Trans Amadi Industrial Layout" style="margin-bottom:0;" />
+      </div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+        <div>
+          <label class="field-label" for="bm-inv-city">City</label>
+          <input type="text" class="input" id="bm-inv-city" value="${escapeHtml(inv.city || '')}" style="margin-bottom:0;" />
+        </div>
+        <div>
+          <label class="field-label" for="bm-inv-state">State / Province</label>
+          <input type="text" class="input" id="bm-inv-state" value="${escapeHtml(inv.state || '')}" style="margin-bottom:0;" />
+        </div>
+      </div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+        <div>
+          <label class="field-label" for="bm-inv-postal">Postal Code</label>
+          <input type="text" class="input" id="bm-inv-postal" value="${escapeHtml(inv.postal || '')}" style="margin-bottom:0;" />
+        </div>
+        <div>
+          <label class="field-label" for="bm-inv-country">Country Code</label>
+          <input type="text" class="input" id="bm-inv-country" value="${escapeHtml(inv.country || 'NG')}" style="margin-bottom:0;" />
+        </div>
+      </div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+        <div>
+          <label class="field-label" for="bm-inv-email">Invoice Email</label>
+          <input type="email" class="input" id="bm-inv-email" value="${escapeHtml(inv.email || platformCurrentUser?.email || '')}" style="margin-bottom:0;" />
+        </div>
+        <div>
+          <label class="field-label" for="bm-inv-tax">Tax ID (optional)</label>
+          <input type="text" class="input" id="bm-inv-tax" value="${escapeHtml(inv.taxId || '')}" placeholder="VAT / TIN" style="margin-bottom:0;" />
+        </div>
+      </div>`,
+    onSubmit: async (close) => {
+      await resellerFetch('/billing/invoice-details', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: $('#bm-inv-name')?.value || '',
+          address: $('#bm-inv-addr')?.value || '',
+          city: $('#bm-inv-city')?.value || '',
+          state: $('#bm-inv-state')?.value || '',
+          postal: $('#bm-inv-postal')?.value || '',
+          country: $('#bm-inv-country')?.value || 'NG',
+          email: $('#bm-inv-email')?.value || '',
+          taxId: $('#bm-inv-tax')?.value || '',
+        }),
+      });
+      close();
+      setStatus('Invoice details updated', 'connected');
+      await loadBillingOverview();
+    },
+  });
 });
 
 $('#billing-refresh-btn')?.addEventListener('click', loadBillingOverview);
