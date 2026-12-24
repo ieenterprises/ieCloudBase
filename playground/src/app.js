@@ -5940,6 +5940,10 @@ emailDrawerSubmitBtn.addEventListener('click', async () => {
     return;
   }
 
+  const recoveryEmail = ($('#email-recovery-input')?.value || '').trim().toLowerCase();
+  if (!recoveryEmail || !recoveryEmail.includes('@')) {
+    return setStatus('Enter a valid Recovery Email address (for password reset)', 'error');
+  }
   emailDrawerSubmitBtn.disabled = true;
   emailDrawerSubmitBtn.textContent = 'Creating...';
   const address = `${user}@${domain}`;
@@ -5953,6 +5957,7 @@ emailDrawerSubmitBtn.addEventListener('click', async () => {
         domain,
         displayName: emailDisplaynameInput.value.trim() || user,
         password,
+        recoveryEmail,
         quotaBytes: quotaGb * 1024 * 1024 * 1024,
         noReply: Boolean($('#email-noreply-checkbox')?.checked),
       }),
@@ -5976,6 +5981,7 @@ emailDrawerSubmitBtn.addEventListener('click', async () => {
     emailUsernameInput.value = '';
     emailDisplaynameInput.value = '';
     emailPasswordInput.value = '';
+    if ($('#email-recovery-input')) $('#email-recovery-input').value = '';
     if ($('#email-noreply-checkbox')) $('#email-noreply-checkbox').checked = false;
     closeEmailDrawer();
     setStatus(`Mailbox provisioned in Stalwart: ${address}`, 'connected');
@@ -6177,6 +6183,11 @@ async function wmSignIn(email, password) {
 
     if (!username || username.length < 2) {
       wmLoginErr.textContent = 'Choose a username (at least 2 characters).';
+      wmLoginErr.style.display = 'block';
+      return;
+    }
+    if (!recoveryEmail || !recoveryEmail.includes('@')) {
+      wmLoginErr.textContent = 'Enter a valid Recovery Email (for password reset).';
       wmLoginErr.style.display = 'block';
       return;
     }
@@ -6544,21 +6555,24 @@ function renderWmMessages() {
 }
 
 function renderSignatureHtml(sig) {
-  if (!sig || (!sig.fullName && !sig.jobTitle && !sig.company && !sig.logoDataUrl)) return '';
+  if (!sig || (!sig.fullName && !sig.jobTitle && !sig.company && !sig.logoUrl && !sig.logoDataUrl)) return '';
   const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  const logoImg = sig.logoDataUrl
-    ? `<img src="${sig.logoDataUrl}" alt="${esc(sig.company || 'Logo')}" style="max-height:52px; max-width:130px; object-fit:contain; border-radius:6px; display:block;" />`
+  const logoSrc = sig.logoUrl || sig.logoDataUrl;
+  const logoImg = logoSrc
+    ? `<img src="${logoSrc}" alt="${esc(sig.company || 'Logo')}" style="max-height:52px; max-width:130px; width:auto; height:auto; object-fit:contain; border-radius:6px; display:block;" />`
     : '';
   return `
-    <div style="display:flex; align-items:center; gap:12px; font-family:var(--sans);">
-      ${logoImg ? `<div>${logoImg}</div>` : ''}
-      <div>
-        ${sig.fullName ? `<div style="font-size:13.5px; font-weight:700; color:#0f172a;">${esc(sig.fullName)}</div>` : ''}
-        ${sig.jobTitle ? `<div style="font-size:12px; color:#475569;">${esc(sig.jobTitle)}</div>` : ''}
-        ${sig.company ? `<div style="font-size:12.5px; font-weight:600; color:#0f172a;">${esc(sig.company)}</div>` : ''}
-        ${(sig.phone || sig.website) ? `<div style="font-size:11.5px; color:#64748b; margin-top:2px;">${[sig.phone, sig.website].filter(Boolean).map(esc).join(' · ')}</div>` : ''}
-      </div>
-    </div>
+    <table cellpadding="0" cellspacing="0" border="0" style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; border-collapse:collapse;">
+      <tr>
+        ${logoImg ? `<td style="padding-right:12px; vertical-align:middle;">${logoImg}</td>` : ''}
+        <td style="vertical-align:middle;">
+          ${sig.fullName ? `<div style="font-size:13.5px; font-weight:700; color:#0f172a;">${esc(sig.fullName)}</div>` : ''}
+          ${sig.jobTitle ? `<div style="font-size:12px; color:#475569;">${esc(sig.jobTitle)}</div>` : ''}
+          ${sig.company ? `<div style="font-size:12.5px; font-weight:600; color:#0f172a;">${esc(sig.company)}</div>` : ''}
+          ${(sig.phone || sig.website) ? `<div style="font-size:11.5px; color:#64748b; margin-top:2px;">${[sig.phone, sig.website].filter(Boolean).map(esc).join(' · ')}</div>` : ''}
+        </td>
+      </tr>
+    </table>
   `;
 }
 
@@ -7116,9 +7130,26 @@ $('#wm-sig-logo-file')?.addEventListener('change', (e) => {
   if (!file) return;
   const reader = new FileReader();
   reader.onload = () => {
-    wmSigDraftLogo = String(reader.result || '');
-    if ($('#wm-sig-logo-clear-btn')) $('#wm-sig-logo-clear-btn').style.display = 'inline-flex';
-    renderWmSigModalPreview();
+    const rawData = String(reader.result || '');
+    const img = new Image();
+    img.onload = () => {
+      const maxDim = 240;
+      const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round((img.width || 120) * scale));
+      canvas.height = Math.max(1, Math.round((img.height || 120) * scale));
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      wmSigDraftLogo = canvas.toDataURL('image/png');
+      if ($('#wm-sig-logo-clear-btn')) $('#wm-sig-logo-clear-btn').style.display = 'inline-flex';
+      renderWmSigModalPreview();
+    };
+    img.onerror = () => {
+      wmSigDraftLogo = rawData;
+      if ($('#wm-sig-logo-clear-btn')) $('#wm-sig-logo-clear-btn').style.display = 'inline-flex';
+      renderWmSigModalPreview();
+    };
+    img.src = rawData;
   };
   reader.readAsDataURL(file);
   e.target.value = '';

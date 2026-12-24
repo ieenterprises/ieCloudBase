@@ -2719,7 +2719,8 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && pathname === '/mail/mailboxes') {
       const pState = await loadPlatformState();
       const body = await readBody(req);
-      const { address, domain, displayName, password, quotaBytes } = body;
+      const { address, domain, displayName, password, quotaBytes, recoveryEmail = '' } = body;
+      const cleanRecovery = String(recoveryEmail || '').trim().toLowerCase();
       if (!address || !domain || !password) {
         return sendJson(res, 400, { error: 'address, domain, and password are required' });
       }
@@ -2786,13 +2787,33 @@ const server = http.createServer(async (req, res) => {
       }
       const fullAddr = address.includes('@') ? address.toLowerCase() : `${address.toLowerCase()}@${domain.toLowerCase()}`;
       await recordResourceOwnership('mailboxes', fullAddr, gate.user, { name: fullAddr, plan: 'mailbox', amountUsd: pState.pricing.prices.mailbox, paymentRef: gate.payment?.reference });
-      if (body.noReply) {
+      if (cleanRecovery) {
+        const latestState = await loadPlatformState();
+        if (!latestState.mailProfiles) latestState.mailProfiles = {};
+        latestState.mailProfiles[fullAddr] = { displayName: displayName || localName, recoveryEmail: cleanRecovery, updatedAt: new Date().toISOString() };
+        if (body.noReply) {
+          if (!latestState.noReplyMailboxes) latestState.noReplyMailboxes = {};
+          latestState.noReplyMailboxes[fullAddr] = true;
+        }
+        await savePlatformState(latestState);
+        if (cleanRecovery.includes('@') && cleanRecovery !== fullAddr) {
+          sendSystemBrandedEmail({
+            to: cleanRecovery,
+            subject: `Welcome to ieCloudbase Mail — ${fullAddr} is ready`,
+            heading: `Your mailbox ${fullAddr} is ready!`,
+            introHtml: `<p>Your new ieCloudbase mailbox <strong>${escapeHtml(fullAddr)}</strong> has been created.</p><p>This address (<strong>${escapeHtml(cleanRecovery)}</strong>) is saved as your Recovery Email if you ever forget your mailbox password.</p>`,
+            ctaLabel: 'Open ieCloudbase Mail',
+            ctaUrl: RECALL_VAULT_PUBLIC_URL,
+            footerText: 'Welcome to ieCloudbase Mail (noreply@iecloudbase.com).',
+          }).catch(() => {});
+        }
+      } else if (body.noReply) {
         const latestState = await loadPlatformState();
         if (!latestState.noReplyMailboxes) latestState.noReplyMailboxes = {};
         latestState.noReplyMailboxes[fullAddr] = true;
         await savePlatformState(latestState);
       }
-      return sendJson(res, 201, { created: true, id: createdAcc.id, address: fullAddr, noReply: Boolean(body.noReply) });
+      return sendJson(res, 201, { created: true, id: createdAcc.id, address: fullAddr, noReply: Boolean(body.noReply), recoveryEmail: cleanRecovery });
     }
 
     const mailDelMatch = pathname.match(/^\/mail\/mailboxes\/(.+)$/);
@@ -2911,6 +2932,21 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { deleted: true });
     }
 
+    const sigLogoMatch = pathname.match(/^\/public\/sig-logo\/([a-f0-9]+)(?:\.(?:png|jpe?g|webp|gif))?$/i);
+    if (req.method === 'GET' && sigLogoMatch) {
+      const logoId = sigLogoMatch[1].toLowerCase();
+      const sigFile = path.join(__dirname, '.webmail-signatures.json');
+      let all = {};
+      try { if (fs.existsSync(sigFile)) all = JSON.parse(fs.readFileSync(sigFile, 'utf-8') || '{}'); } catch {}
+      const hit = Object.values(all).find((s) => s && s.logoId === logoId && s.logoDataUrl);
+      if (!hit) { res.writeHead(404); return res.end('Not found'); }
+      const m = String(hit.logoDataUrl).match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
+      if (!m) { res.writeHead(404); return res.end('Invalid image'); }
+      const buf = Buffer.from(m[2], 'base64');
+      res.writeHead(200, { 'Content-Type': m[1], 'Content-Length': buf.length, 'Cache-Control': 'public, max-age=86400', 'Access-Control-Allow-Origin': '*' });
+      return res.end(buf);
+    }
+
     if (req.method === 'GET' && pathname === '/webmail/signature') {
       const email = (url.searchParams.get('email') || '').trim().toLowerCase();
       if (!email) return sendJson(res, 400, { error: 'email query parameter is required' });
@@ -2927,6 +2963,13 @@ const server = http.createServer(async (req, res) => {
       const sigFile = path.join(__dirname, '.webmail-signatures.json');
       let all = {};
       try { if (fs.existsSync(sigFile)) all = JSON.parse(fs.readFileSync(sigFile, 'utf-8') || '{}'); } catch {}
+      const logoDataUrl = String(body.logoDataUrl || '').trim();
+      let logoId = '';
+      let logoUrl = '';
+      if (logoDataUrl.startsWith('data:image/')) {
+        logoId = crypto.createHash('sha256').update(`${email}:${logoDataUrl.length}:${logoDataUrl.slice(0, 128)}`).digest('hex').slice(0, 16);
+        logoUrl = `${RECALL_VAULT_PUBLIC_URL}/public/sig-logo/${logoId}.png`;
+      }
       all[email] = {
         enabled: Boolean(body.enabled),
         fullName: String(body.fullName || '').trim(),
@@ -2934,7 +2977,9 @@ const server = http.createServer(async (req, res) => {
         company: String(body.company || '').trim(),
         phone: String(body.phone || '').trim(),
         website: String(body.website || '').trim(),
-        logoDataUrl: String(body.logoDataUrl || '').trim(),
+        logoDataUrl,
+        logoId,
+        logoUrl,
         updatedAt: new Date().toISOString(),
       };
       fs.writeFileSync(sigFile, JSON.stringify(all, null, 2), 'utf-8');
@@ -3623,6 +3668,17 @@ const server = http.createServer(async (req, res) => {
 
       const ccList = String(cc || '').split(',').map((a) => a.trim()).filter(Boolean).map((a) => ({ email: a }));
       const bccList = String(bcc || '').split(',').map((a) => a.trim()).filter(Boolean).map((a) => ({ email: a }));
+      // Ensure any base64 signature logo in outgoingHtml uses its public HTTPS URL so Gmail/Outlook/iCloud/Zoho render it
+      if (outgoingHtml && outgoingHtml.includes('data:image/')) {
+        try {
+          const sigFile = path.join(__dirname, '.webmail-signatures.json');
+          const sigAll = fs.existsSync(sigFile) ? JSON.parse(fs.readFileSync(sigFile, 'utf-8') || '{}') : {};
+          const senderSig = sigAll[String(email).toLowerCase()];
+          if (senderSig?.logoUrl && senderSig?.logoDataUrl && outgoingHtml.includes(senderSig.logoDataUrl)) {
+            outgoingHtml = outgoingHtml.split(senderSig.logoDataUrl).join(senderSig.logoUrl);
+          }
+        } catch {}
+      }
       const pStateSend = await loadPlatformState();
       const nrSendMap = pStateSend.noReplyMailboxes || {};
       const blockedRecip = [...toList, ...ccList, ...bccList].find((r) => nrSendMap[String(r.email || '').toLowerCase()]);
