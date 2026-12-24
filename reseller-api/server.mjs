@@ -4781,7 +4781,7 @@ const server = http.createServer(async (req, res) => {
 
       // 1. AI Usage (Monthly Basis)
       const currentMonth = new Date().toISOString().slice(0, 7);
-      const reqMonth = String(urlObj.searchParams.get('month') || '').trim();
+      const reqMonth = String(url.searchParams.get('month') || '').trim();
       const selectedMonth = /^\d{4}-\d{2}$/.test(reqMonth) ? reqMonth : currentMonth;
       const [mYear, mMon] = selectedMonth.split('-').map(Number);
       const daysInMonth = new Date(mYear, mMon, 0).getDate();
