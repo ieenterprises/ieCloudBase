@@ -5218,17 +5218,26 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req);
       const rawKey = String(body.key || '').trim();
       const model = String(body.model || '').trim();
-      const rawTokens = Math.max(0, Number(body.tokens || 0));
-      if (!rawKey || !rawTokens) return sendJson(res, 200, { ok: true, recorded: 0 });
+      const rawInExplicit = Math.max(0, Number(body.inputTokens ?? body.prompt_tokens ?? 0));
+      const rawOutExplicit = Math.max(0, Number(body.outputTokens ?? body.completion_tokens ?? 0));
+      const rawTokens = Math.max(0, Number(body.tokens ?? body.total_tokens ?? (rawInExplicit + rawOutExplicit)));
+      if (!rawKey || (!rawTokens && !model)) return sendJson(res, 200, { ok: true, recorded: 0 });
       const kh = crypto.createHash('sha256').update(rawKey).digest('hex');
       const state = await loadPlatformState();
-      const entry = (state.resources?.unifiedKeys || {})[kh];
-      if (entry?.userId && entry.userId !== '__admin__' && entry.role !== 'admin') {
+      let entry = (state.resources?.unifiedKeys || {})[kh];
+      if (!entry && (await verifyKeyAgainstSandboxApi(rawKey))) {
+        if (!state.resources) state.resources = {};
+        if (!state.resources.unifiedKeys) state.resources.unifiedKeys = {};
+        entry = { id: 'sbx_' + kh.slice(0, 12), userId: '__admin__', email: ADMIN_EMAIL, role: 'admin', name: 'Sandbox Key', revoked: false };
+        state.resources.unifiedKeys[kh] = entry;
+      }
+      if (entry?.userId) {
         const weight = getAiModelTokenWeight(model);
-        const weighted = Math.round(rawTokens * weight);
-        const rawIn = Number(body.inputTokens || Math.round(rawTokens * 0.4));
-        const rawOut = Number(body.outputTokens || Math.round(rawTokens * 0.6));
-        recordAiDetailedUsage(state, entry.userId, model, rawIn, rawOut, weighted);
+        const effectiveTokens = rawTokens > 0 ? rawTokens : 1000;
+        const weighted = Math.round(effectiveTokens * weight);
+        const rawIn = rawInExplicit > 0 ? rawInExplicit : Math.round(effectiveTokens * 0.4);
+        const rawOut = rawOutExplicit > 0 ? rawOutExplicit : Math.round(effectiveTokens * 0.6);
+        recordAiDetailedUsage(state, entry.userId, model || 'unknown', rawIn, rawOut, weighted);
         await savePlatformState(state);
         return sendJson(res, 200, { ok: true, recorded: weighted, weight });
       }
